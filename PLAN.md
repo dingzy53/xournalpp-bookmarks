@@ -1,75 +1,125 @@
-# PLAN: Review & Simplification (`xournalpp-bookmarks` v0.3.0)
+# PLAN: Fix the freeze after "Export PDF…" (v0.3.2)
 
-> Reviewed against Xournal++ 1.3.8 (`luapi_application.h`, `Plugin.cpp`), upcoming 1.4 (`parentPath`), and `dingzy53` repo standards.
+> Found on Fedora 44, KDE Plasma (Wayland), Xournal++ 1.3.8, GTK 3.24.52, plugin 0.3.1.
+> The 0.3.x refactor plan this file replaces is in git history (`git show a44e675:PLAN.md`).
 >
-> Baseline on this machine (Lua 5.4.8, `pdftk-java` installed): `luac -p Bookmarks/*.lua tests/*.lua` clean; `lua tests/run.lua` passes `57 passed, 0 failed`.
->
-> **Status:** Code, tests, CI, selftest, and README updated on `refactor/simplify-1.3` with macOS UAT fixes (`xopp-mac-uat-2026-11-27`). Version bump/tag and final hero screenshot wait on macOS retest.
+> **Status (2026-12-12):** approach A chosen and implemented (§5, §6). `lua tests/run.lua`: 68 passed. `scripts/selftest.sh`: 0 failures. The old code fails both (9 unit failures; the selftest hangs). Still open: the manual platform tests (§6.5), then the `0.3.2` tag.
 
----
+## 1. Symptom
 
-## Decisions Resolved
+- **Bookmarks: Export PDF…** writes the PDF correctly and shows "Successfully exported PDF with bookmarks".
+- After the message is dismissed, Xournal++ ignores all input. The only way out is to terminate it (SIGTERM, then emergency save).
+- The log has no Lua error. It ends with `PDF file successfully created`, then `Force close requested with signal 15`.
 
-1. [x] **Trim Plugin menu entries (`Bookmarks/main.lua`):** Trimmed 10 flat items to 7 ordered `Bookmarks: …` items with `parentPath = {"Bookmarks"}`, keeping existing `CUSTOM_*` toolbar IDs.
-2. [x] **Target Xournal++ `1.3+`:** Dropped deprecated 1.2 fallbacks in `Bookmarks/bm_doc.lua` and unused `export()` alias in `Bookmarks/main.lua`.
-3. [x] **Default enabled state:** Set `enabled=true` in `Bookmarks/plugin.ini`.
-4. [x] **GitHub repo description:** Updated via `gh repo edit`.
+## 2. Evidence
 
----
+- **Export itself works.** In the failing session, the exported PDF was written with pdftk's xref trailer and the expected outline (2 entries). No `xopp_bookmarks_*` temp files were left behind. So pdftk, the move and the cleanup all finished before the freeze.
+- **Not a blocked main loop.** gdb on a stuck test instance shows the main thread idle in `g_main_context_iteration`.
+- **Reproduced** in a real Xournal++ 1.3.8 with a throwaway config. The real save dialog was driven through lgi (see Appendix):
+  - Click **Save** in the chooser, then **OK** in the success message.
+  - Afterwards the "Save File" chooser is **still visible, modal, and holds the GTK grab**.
+  - The main window gets no input. Sending **Cancel** to the stuck chooser does nothing.
+- **Control runs:**
+  - With the success message suppressed, the chooser closes and no grab remains.
+  - With the old `app.saveAs` dialog and the same success message, nothing is left behind (§4, option A).
+- **Regression since 0.3.0.** Commit b486c92 ("use non-deprecated Xournal++ APIs") moved the export from `app.saveAs` to `app.fileDialogSave`.
 
-## 1. Bug Fix (Xournal++ API)
+## 3. Root cause
 
-- **Escape Pango markup in `app.openDialog` (`Bookmarks/bm_doc.lua:115-121`):**
-  Xournal++ `applib_openDialog` (`luapi_application.h:426`) calls `XojMsgBox::askQuestionWithMarkup` and parses `msg` as Pango markup. `Bookmarks/main.lua:332` and `Bookmarks/bm_platform.lua:184` pass raw file paths into `doc.message`. Any path containing `&`, `<`, or `>` breaks markup parsing. Escape `&`, `<`, and `>` in `bm_doc.message` before calling `app.openDialog`.
+This is a Xournal++ 1.3.x bug. The plugin triggers it by opening a modal dialog inside the `app.fileDialogSave` callback.
 
-## 2. Interface & UX Simplification
+1. `app.fileDialogSave` uses `xoj::SaveExportDialog` (`src/core/gui/dialog/XojSaveDlg.cpp`, tag v1.3.8; the `release-1.3` branch is unchanged).
+2. On **Save**, `SaveExportDialog::close()` does three things:
+   - disconnects its `response` handler;
+   - calls `gtk_window_close()`;
+   - calls the plugin callback **synchronously**.
+3. In GTK 3, `gtk_window_close()` only queues the delete event in an idle (`gtkwindow.c:1360`, 3.24.52).
+4. The callback `bookmarks_export_to` (`Bookmarks/main.lua:285`) runs the whole export. It ends with `show_msg` → `app.openDialog` (`Bookmarks/bm_doc.lua:211`), a **modal** `GtkMessageDialog`, which takes the top of the grab stack.
+5. When the idle runs, GTK drops `GDK_DELETE` for any window that is not at the top of the grab stack (`gtkmain.c:1825`). So the chooser is never destroyed.
+6. After OK, the orphaned chooser is the top grab:
+   - it is modal, so the main window ignores input;
+   - its `response` handler is gone, so Save, Cancel and Esc do nothing;
+   - it may sit behind other windows, so Xournal++ looks frozen.
 
-- **Menu structure (`Bookmarks/main.lua:49-60`):**
-  Group creation, management, navigation, and PDF import/export in a clean `Bookmarks: …` order. Rename `View Bookmarks` to `Bookmarks: Manage…` to match `"Bookmark Manager"`. Add `parentPath = {"Bookmarks"}` to `app.registerUi` calls (ignored on Xournal++ 1.3.x; creates a submenu on 1.4+).
-- **Single-dialog editing (`Bookmarks/main.lua:24-43, 187-231`):**
-  `Edit` currently forces two sequential Zenity dialogs (Page Number, then Name) even to fix a typo. Split `Edit` in `manage_bookmark` into `Rename…` (1 dialog for title/level) and `Move to Page…` (1 dialog for page number).
-- **Actionable empty state (`Bookmarks/main.lua:245-248`):**
-  When a document has no bookmarks, offer `New Bookmark…` (and `Import from PDF Outline` if `pdfBackgroundFilename ~= ""`) instead of showing `"No bookmarks exist"` and exiting.
+Upstream's comment in `close()` expects exactly this case ("if the callback pops up another dialog, the first one won't close"), but the ordering does not prevent it under GTK 3. Upstream `master` (cbb991f) rewrote the dialog as a `GtkFileChooserNative` that is deleted after the callback, so later releases should not have the bug. 1.3.8 is the current release, so the plugin must work around it.
 
-## 3. Code & Performance Simplification
+**Affected:** every `show_msg` reached from `bookmarks_export_to`:
+- success, `main.lua:339`;
+- errors, `main.lua:295`, `302` and `337`.
 
-- **Batch layer operations (`Bookmarks/bm_doc.lua:49-112`, `Bookmarks/main.lua:380-389`):**
-  `import_pdf_outline` calls `doc.add_bookmark` in a loop. Each call runs `app.getDocumentStructure()` up to 4 times and switches back to `origPage` every iteration. `doc.delete_bookmarks` also restores `origPage` on every item. Add batch helpers that read `getDocumentStructure()` once, group operations by page, restore each visited page's layer once, and restore `origPage` once at the end.
-- **Avoid copying large background PDFs unnecessarily (`Bookmarks/main.lua:348-350`):**
-  `import_pdf_outline` copies the whole background PDF to a temp file on every OS. Only copy when needed (`IS_WINDOWS` with non-ASCII path, or `IS_FLATPAK` when `pdftk` runs on the host).
-- **Small cleanups:**
-  - Read `platform.file_size(tempPdf)` once instead of twice (`Bookmarks/main.lua:286`).
-  - Keep zero external settings files (bookmarks stay in `.xopp` layers) and keep Zenity as the single UI backend.
-  - Consolidate small file read/write helpers between `bm_pdf.lua` and `bm_platform.lua`.
-- **Docs & repo hygiene:**
-  - Take `docs/images/hero.png` and replace the placeholder in `README.md:12` (screenshot work tracked separately).
-  - Prune merged remote branches (`fix/lua55-compat`, `fix/pdftk-macos-hint`) if approved.
+**Not affected:**
+- Cancel shows nothing.
+- Zenity prompts inside the callback (the existing-outline choice) are separate processes and take no GTK grab.
+- Import, Manage and New never use `app.fileDialogSave`.
 
-## 4. Test Suite Review & Additions
+## 4. Decisions needed
 
-**Assessment:** Current offline coverage is solid for pure logic, quoting, and `pdftk` round-trips (`57 passed` on Lua 5.4 and 5.5), **but not yet enough to make the plugin robust**:
-- `initUi()` is never executed in tests.
-- `tests/fake_app.lua` does not validate Pango markup in `app.openDialog` or negative layer IDs in `app.setCurrentLayer`.
-- Several edge paths are untested (special characters in export paths, 0/1-page `search_bookmark`, `import_pdf_outline` cancel/keep-existing branches, batch layer restoration).
-- CI runs `tests/run.lua` on Lua 5.4 without `luac5.4 -p`, and there is no real-Xournal++ self-test script.
+1. **Fix approach.** Decided: **A** (owner, 2026-12-12).
+   - **A. Go back to `app.saveAs` when it exists; keep `app.fileDialogSave` only as a fallback.**
+     - Tested on 1.3.8: Save, export, success message, OK. Afterwards no chooser is visible and there is no grab.
+     - `saveAs` runs `gtk_native_dialog_run`. The call is synchronous, but a nested main loop keeps Xournal++ responsive while the user browses. Windows and macOS get native dialogs.
+     - No new dependency. It is a partial revert of b486c92.
+     - Downside: deprecated ("Todo(gtk4) remove"). It is still present on `master`. Feature-detect it, and fall back to `fileDialogSave` where it is gone; any such build already has upstream's fixed dialog.
+     - Checked: `saveAs` puts the whole suggested path into the name field. Accepting it saves into that folder (tested with a space and `ü` in the path).
+   - **B. Use zenity's save dialog** (`zenity --file-selection --save`).
+     - The export becomes one synchronous function.
+     - Export would then need zenity as well as pdftk.
+     - Trade-off: `io.popen` blocks the main loop for the whole time the user browses. On KDE that can bring up "not responding", the same prompt that ended in Terminate here.
+   - **C. Keep `fileDialogSave` and never open `app.openDialog` inside its callback.** Report through zenity (`ui.info` / `ui.error`) instead. The frozen chooser stays on screen until the zenity box closes, and without zenity no error is shown at all. Rejected.
+   - **D. Defer the message with lgi (`GLib.idle_add`).** Rejected: this fork exists to drop lgi, which is missing on Windows, macOS and Flatpak.
+2. **Report upstream?** Optional issue on xournalpp/xournalpp for `release-1.3`. It is public, so the owner decides. The fix does not depend on it.
+3. **Release:** patch release `0.3.2`.
 
-**Planned test additions:**
-1. **Test `initUi()` (`tests/test_main.lua`):** verify `app.registerUi` is only called during `initUi`, every `menu` is non-empty, `toolbarId` values are unique, and every `callback` exists as a global function.
-2. **Harden `tests/fake_app.lua`:** validate Pango markup in `app.openDialog` (fail on unescaped `&`/`<`/`>`), reject negative layer IDs in `app.setCurrentLayer`, and match `luapi_application.h` error behavior.
-3. **Add edge-case tests (`tests/test_main.lua`, `tests/test_export.lua`):**
-   - Paths containing `&` and `<` in export success and error dialogs.
-   - `Rename…` vs `Move to Page…` flows.
-   - `sanitize_arg` unchanged-name preservation on Windows (`Bookmarks/main.lua:40`).
-   - `search_bookmark` on 0-page and 1-page documents.
-   - `import_pdf_outline` when user cancels or chooses `"Keep existing"`.
-   - Batch `add_bookmarks` / `delete_bookmarks` preserving active layers across multiple pages.
-4. **CI & local in-app test:** run `luac5.4 -p Bookmarks/*.lua tests/*.lua` in `.github/workflows/ci.yml`, and add `scripts/selftest.sh` using a throwaway `XDG_CONFIG_HOME` against real `xournalpp`.
+## 5. Implementation (approach A)
 
----
+1. **`Bookmarks/bm_doc.lua`:** `M.save_dialog(suggested, on_path, global_callback)`.
+   - If `app.saveAs` exists: `on_path(app.saveAs(suggested) or "")`.
+   - Otherwise: `app.fileDialogSave(global_callback, suggested)`.
+   - Comment on `M.message`: never call it from inside an `app.fileDialogSave` callback on 1.3.x, with the reason.
+2. **`Bookmarks/main.lua`:**
+   - Move the body of `bookmarks_export_to` into a local `export_to(path)`.
+   - `export_with_bookmarks()`: `need("pdftk")`, build the default path, then `local path = doc.ask_save_path(default)`. If a path came back, call `export_to(path)` directly. All messages are then shown after the chooser has closed.
+   - Fallback when `app.saveAs` is missing: keep the global `bookmarks_export_to` as the `app.fileDialogSave` callback, which calls `export_to`. Builds without `saveAs` already have upstream's fixed dialog, so messages are safe there.
+3. **README:** the Limitations line about macOS's Save dialog staying open was this same bug. It is replaced by a line on why Export uses `app.saveAs` and that the name field shows the whole path.
+4. **`Bookmarks/plugin.ini`:** `version=0.3.2`.
 
-## 5. Mac UAT Fixes (`xopp-mac-uat-2026-11-27`)
+## 6. Tests
 
-1. **Avoid macOS `ncruces/zenity` deadlock (`Bookmarks/bm_platform.lua`):** pass `--modal=false` before dialog flags when `is_mac() and zenity_flavor() == "ncruces"`.
-2. **Recover from `pdftk-java` direct-`/Info` `ClassCastException` on QPDF exports (`Bookmarks/bm_pdf.lua`):** if `update_info_utf8` fails, normalize via `pdftk src cat output norm` and retry.
-3. **Treat `app.openDialog` as plain text & show Manager validation errors synchronously (`Bookmarks/bm_doc.lua`, `Bookmarks/bm_ui.lua`, `Bookmarks/main.lua`):** remove HTML escaping (Xournal++ `XojMsgBox` renders secondary text via `gtk_message_dialog_format_secondary_text`), and use `ui.error` in `move_bookmark_dialog`.
-4. **Store bookmark layers below user layers & protect annotated layers (`Bookmarks/bm_doc.lua`, `Bookmarks/main.lua`):** use `layer-new-below-current` for the first bookmark on a page so reopening `.xopp` activates the user's top layer, and keep `isAnnotated` bookmark layers visible as `Recovered: …` instead of deleting ink.
+1. **`tests/fake_app.lua`:**
+   - Add `app.saveAs(name)`, which returns `s.saveAsResult` synchronously.
+   - Model the 1.3.x bug: while a `fileDialogSave` callback runs, set a flag, and make `app.openDialog` raise an error if the flag is set.
+   - Add an option to remove `app.saveAs`, for the fallback path.
+2. **`tests/test_export.lua`:**
+   - The success path and each error path show exactly one message, and none from inside a `fileDialogSave` callback.
+   - Cancel (`nil` and `""`): nothing exported and no message.
+   - `app.saveAs` is preferred when present. Without it, `app.fileDialogSave` is used and `bookmarks_export_to` still works (update the existing `async_save` case).
+   - The default path passed to the dialog is unchanged: `<xopp stem>_export.pdf`, else `<pdf stem>_annotated.pdf`.
+3. **`tests/selftest` (real Xournal++, lgi already required there):** add the export case from the Appendix.
+   - Answer the chooser and the message dialog through lgi.
+   - Assert: the PDF exists with the expected outline, no `GtkFileChooserDialog` is visible, and `Gtk.grab_get_current()` is nil.
+   - This guards against the regression in a real app.
+4. **Run:** `luac5.4 -p Bookmarks/*.lua tests/*.lua`, `lua5.4 tests/run.lua`, `scripts/selftest.sh`.
+5. **Manual test on every platform**, because the save dialog changes on all of them: Linux KDE Wayland, Linux GNOME, Flatpak (check where the chosen path ends up), macOS and Windows. On each one: export, overwrite an existing file, cancel, and an error case (for example a read-only folder).
+
+## 7. Release
+
+One commit per step (code, tests, README, version). Tag `0.3.2` as in the repo standards. Push only when asked.
+
+## Appendix: reproduction harness
+
+A throwaway plugin in its own `XDG_CONFIG_HOME`, next to a symlink to `Bookmarks/`. Its `initUi` schedules these steps with lgi `GLib.timeout_add`:
+
+1. `app.openFile(<copy>.xopp)`, add 2 bookmarks with `bm_doc.add_bookmark`, then `app.activateAction("save")` (so quitting does not prompt).
+2. `loadfile(Bookmarks/main.lua)()`, then `export_with_bookmarks()`.
+3. Find the visible `Gtk.FileChooserDialog` in `Gtk.Window.list_toplevels()`. Call `set_current_name("exported.pdf")` and `response(Gtk.ResponseType.OK)`.
+4. Find the `Gtk.MessageDialog` and call `response(1)` (OK).
+5. Log the visible toplevels and `Gtk.grab_get_current()`. Send `response(CANCEL)` to any chooser still open, then log again.
+
+Results on 1.3.8:
+- `fileDialogSave` (0.3.1): after step 4 and after the Cancel, `FileChooserDialog(visible=true modal=true)` remains and the grab is `Gtk.FileChooserDialog`.
+- `fileDialogSave` with `bm_doc.message` stubbed out: no chooser and no grab.
+- `app.saveAs`, answered from a timeout inside its nested loop, followed by `bookmarks_export_to(path)` and OK: no chooser, and the grab is nil.
+
+Tips:
+- Target the test instance's PID (`pgrep -P <timeout pid>`), never a bare `pgrep -x xournalpp`, which also matches any running Xournal++.
+- Run gdb with `DEBUGINFOD_URLS=` so it does not stall downloading debuginfo.
