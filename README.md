@@ -146,7 +146,7 @@ Older versions of this plugin (and the original upstream plugin) still see neste
 - On Windows, double quotes in bookmark names are shown as `''` in dialogs, because `cmd.exe` cannot pass them safely. The stored name stays unchanged unless you edit it.
 - Each layer change (for example promoting a bookmark with 3 sub-bookmarks) is a separate undo step.
 - Duplicating a page also duplicates its bookmarks.
-- On macOS, Xournal++'s Save dialog may stay open behind the export confirmation dialog until dismissed (`Esc`).
+- **Export PDF…** uses Xournal++'s older blocking Save dialog (`app.saveAs`). The newer one in Xournal++ 1.3.x stays open, blocking all input, if a message opens right after it. The file name field shows the whole suggested path.
 
 ## Development
 

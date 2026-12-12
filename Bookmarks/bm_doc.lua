@@ -208,13 +208,23 @@ end
 
 -- app.openDialog shows its message as plain text (gtk_message_dialog_format_secondary_text),
 -- not Pango markup, so do not HTML-escape `&`, `<`, or `>`.
+-- Never call it from inside an app.fileDialogSave callback on Xournal++ 1.3.x: the
+-- modal message keeps the save dialog from closing, and that dialog then blocks all input.
 function M.message(msg, is_error)
   app.openDialog(tostring(msg or ""), {"OK"}, "", is_error or false)
 end
 
--- Async "Save as" dialog; calls global `callback(path)` ("" when cancelled).
-function M.save_dialog(callback, suggested)
-  app.fileDialogSave(callback, suggested)
+-- "Save as" dialog. Calls `on_path(path)` with the chosen path ("" when cancelled).
+-- Prefers the blocking app.saveAs: it has closed its dialog when it returns, so
+-- on_path may show messages. Xournal++ 1.3.x's app.fileDialogSave calls its
+-- callback before its dialog is gone (see M.message); it is used only where
+-- app.saveAs no longer exists. `global_callback` names a global that calls on_path.
+function M.save_dialog(suggested, on_path, global_callback)
+  if app.saveAs then
+    on_path(app.saveAs(suggested) or "")
+  else
+    app.fileDialogSave(global_callback, suggested)
+  end
 end
 
 return M

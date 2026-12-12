@@ -273,16 +273,23 @@ function view_bookmarks()
   end
 end
 
+local export_to
+
 function export_with_bookmarks()
   if not need("pdftk") then return end
 
   local structure = app.getDocumentStructure()
   local defaultName = platform.default_export_path(structure.xoppFilename, structure.pdfBackgroundFilename)
-  doc.save_dialog("bookmarks_export_to", defaultName)
+  doc.save_dialog(defaultName, export_to, "bookmarks_export_to")
+end
+
+-- Callback for app.fileDialogSave, used only when app.saveAs is missing.
+function bookmarks_export_to(path)
+  export_to(path)
 end
 
 -- Second half of the export, called with the path chosen in the save dialog.
-function bookmarks_export_to(path)
+export_to = function(path)
   if not path or path == "" then return end -- Cancelled
   local structure = app.getDocumentStructure()
 
