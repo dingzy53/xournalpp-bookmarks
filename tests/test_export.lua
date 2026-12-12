@@ -77,7 +77,8 @@ local function setup(T, opts)
   local src = platform.temp_path("_src.pdf")
   local out = platform.temp_path("_out.pdf")
   make_pdf(src, 3, opts.outline, opts)
-  local f = Fake.new({pages = opts.pages, saveAsResult = out, xoppFilename = "/home/u/notes.xopp"})
+  local f = Fake.new({pages = opts.pages, saveAsResult = out, xoppFilename = "/home/u/notes.xopp",
+    no_saveAs = opts.no_saveAs})
   f.on_export = function(o) copy_file(src, o.outputFile) end
   local p = T.load_plugin(f)
   return f, p, src, out
@@ -184,14 +185,51 @@ return {
     os.remove(src)
   end},
 
-  {"export works when fileDialogSave fires asynchronously", function(T)
+  {"export uses the blocking app.saveAs and reports after its dialog closed", function(T)
     if not have_pdftk() then return end
-    local f, _, src, out = setup(T, {pages = {{layers = {{name = "Bookmark::Async"}}}, {}, {}}})
+    local f, _, src, out = setup(T, {pages = {{layers = {{name = "Bookmark::Sync"}}}, {}, {}}})
+    export_with_bookmarks()
+    T.eq(f.saveAs_calls, 1, "saveAs used")
+    T.eq(f.fileDialogSave_calls, 0, "fileDialogSave not used while saveAs exists")
+    T.eq(f.suggested, "/home/u/notes_export.pdf", "default path")
+    T.list_eq(outline_of(out), {"Sync@1:1"})
+    T.eq(#f.messages, 1, "one result message")
+    T.eq(f.messages[1].error, false, f.messages[1].msg)
+    os.remove(src)
+    os.remove(out)
+  end},
+
+  {"cancelling the save dialog exports nothing and shows no message", function(T)
+    local f = Fake.new({pages = {{layers = {{name = "Bookmark::A"}}}}, saveAsResult = nil})
+    local p = T.load_plugin(f)
+    p.find_tool = function(n) return "/usr/bin/" .. n end
+    export_with_bookmarks()
+    T.eq(f.saveAs_calls, 1)
+    T.eq(#f.exported, 0, "nothing exported")
+    T.eq(#f.messages, 0, "no message")
+  end},
+
+  {"a message inside a fileDialogSave callback is caught by the fake (Xournal++ 1.3.x freeze)", function(T)
+    local f = Fake.new({pages = {{}}, saveAsResult = "/tmp/x.pdf"})
+    T.load_plugin(f)
+    _G.bm_test_cb = function() require("bm_doc").message("hi", false) end
+    local ok, err = pcall(app.fileDialogSave, "bm_test_cb", "/tmp/x.pdf")
+    _G.bm_test_cb = nil
+    T.eq(ok, false, "openDialog inside the callback must fail")
+    T.truthy(tostring(err):find("freezes Xournal++ 1.3.x", 1, true), tostring(err))
+  end},
+
+  {"export falls back to an asynchronous fileDialogSave without app.saveAs", function(T)
+    if not have_pdftk() then return end
+    local f, _, src, out = setup(T, {no_saveAs = true, pages = {{layers = {{name = "Bookmark::Async"}}}, {}, {}}})
+    T.eq(app.saveAs, nil, "fake has no saveAs")
     f.async_save = true
     export_with_bookmarks()
+    T.eq(f.fileDialogSave_calls, 1)
     T.eq(#f.exported, 0, "export waits for save dialog callback")
     f.pending_save(out)
     T.list_eq(outline_of(out), {"Async@1:1"})
+    T.eq(f.messages[#f.messages].error, false, f.messages[#f.messages].msg)
     os.remove(src)
     os.remove(out)
   end},

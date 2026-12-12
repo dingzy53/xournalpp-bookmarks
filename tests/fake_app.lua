@@ -29,6 +29,10 @@ function Fake.new(opts)
   self.saveAsResult = opts.saveAsResult
   self.async_save = opts.async_save or false
   self.pending_save = nil
+  self.no_saveAs = opts.no_saveAs or false -- Xournal++ builds without the deprecated app.saveAs
+  self.in_save_callback = false
+  self.saveAs_calls = 0
+  self.fileDialogSave_calls = 0
   self.exported = {}
   return self
 end
@@ -117,13 +121,34 @@ function Fake:install()
     else error("unknown action " .. a) end
   end
 
+  -- Xournal++ 1.3.x runs the fileDialogSave callback before its dialog has closed;
+  -- a modal openDialog there leaves the save dialog open and blocking all input.
   function app.openDialog(msg, buttons, cb, isError)
+    if s.in_save_callback and not s.no_saveAs then
+      error("app.openDialog inside an app.fileDialogSave callback (freezes Xournal++ 1.3.x)")
+    end
     table.insert(s.messages, {msg = tostring(msg or ""), error = isError})
   end
 
+  -- Blocking "Save as": returns the path, or nothing when cancelled.
+  if not s.no_saveAs then
+    function app.saveAs(suggested)
+      s.saveAs_calls = s.saveAs_calls + 1
+      s.suggested = suggested
+      if s.saveAsResult == nil or s.saveAsResult == "" then return end
+      return s.saveAsResult
+    end
+  end
+
   function app.fileDialogSave(cb, suggested)
+    s.fileDialogSave_calls = s.fileDialogSave_calls + 1
     s.suggested = suggested
-    local function finish(path) _G[cb](path or "") end
+    local function finish(path)
+      s.in_save_callback = true
+      local ok, err = pcall(_G[cb], path or "")
+      s.in_save_callback = false
+      if not ok then error(err, 0) end
+    end
     if s.async_save then
       s.pending_save = finish
     else

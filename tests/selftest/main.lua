@@ -66,6 +66,42 @@ local function steps()
       "exported PDF outline matches")
   end
 
+  -- 3b. "Export PDF…" through the real save dialog and result message. On Xournal++
+  -- 1.3.x, app.fileDialogSave left its dialog open, modal and dead after the message.
+  local Gtk = require("lgi").require("Gtk", "3.0")
+  local GLib = require("lgi").GLib
+  local function visible(typename)
+    for _, w in ipairs(Gtk.Window.list_toplevels()) do
+      if w:get_visible() and w._type and w._type._name == typename then return w end
+    end
+  end
+  local uiPdf = tmp .. "/ui export.pdf"
+  assert(loadfile(pluginDir .. "/main.lua", "t", _G))()
+  local answered = false
+  GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, function()
+    local fc = visible("Gtk.FileChooserDialog")
+    if fc then
+      fc:set_current_name(uiPdf)
+      -- app.saveAs's dialog accepts with ACCEPT, app.fileDialogSave's (1.3.x) with OK
+      local okButton = fc:get_widget_for_response(Gtk.ResponseType.OK)
+      fc:response(okButton and Gtk.ResponseType.OK or Gtk.ResponseType.ACCEPT)
+      answered = true
+    end
+    return false
+  end)
+  export_with_bookmarks() -- returns after the dialog (nested main loop) and the export
+  check(answered, "save dialog was shown and answered")
+  coroutine.yield("wait")
+  local mb = visible("Gtk.MessageDialog")
+  check(mb ~= nil, "result message shown")
+  if mb then mb:response(1) end
+  coroutine.yield("wait")
+  check(visible("Gtk.FileChooserDialog") == nil, "no save dialog left open after the message")
+  check(Gtk.grab_get_current() == nil, "no GTK grab left after the message")
+  local uiDump = pdf.read_dump(uiPdf)
+  local uiParsed = uiDump and pdf.parse_outline(uiDump) or {}
+  check(#uiParsed == 2, "UI export wrote the outline")
+
   -- 4. Save .xopp so selftest.sh can inspect persisted bookmark layers
   app.activateAction("save")
   coroutine.yield("wait")
