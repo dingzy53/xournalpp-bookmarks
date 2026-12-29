@@ -61,7 +61,9 @@ end
 
 function M.count_outline(dump)
   local n = 0
-  for _ in dump:gmatch("BookmarkBegin") do n = n + 1 end
+  for line in dump:gmatch("[^\n]+") do
+    if line:match("^BookmarkBegin%s*$") then n = n + 1 end
+  end
   return n
 end
 

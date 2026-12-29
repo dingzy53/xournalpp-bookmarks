@@ -99,4 +99,12 @@ return {
     T.eq(model.outline_label({title = "", level = 2, eff = 2}), "\u{2003}\u{2003}↳ (No name)")
     T.truthy(model.outline_label({title = "D", level = 4, eff = 3}):find("⚠", 1, true))
   end},
+
+  {"PDF metadata and titles mentioning BookmarkBegin do not inflate the outline count", function(T)
+    local pdf = require("bm_pdf")
+    local dump = "InfoBegin\r\nInfoKey: Title\r\nInfoValue: BookmarkBegin\r\n"
+    T.eq(pdf.count_outline(dump), 0)
+    T.eq(pdf.count_outline(dump .. "BookmarkBegin\r\nBookmarkTitle: BookmarkBegin"), 1)
+    T.eq(pdf.count_outline("BookmarkBegin"), 1)
+  end},
 }
