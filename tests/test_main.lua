@@ -429,4 +429,20 @@ return {
     T.list_eq(f:names(1), {"One", "Two"})
     T.eq(f.pages[1].current, 2)
   end},
+
+  {"a move that cannot create its destination keeps the original", function(T)
+    local f = doc()
+    local platform = T.load_plugin(f)
+    local select = app.setCurrentLayer
+    app.setCurrentLayer = function(layer)
+      if f.currentPage == 3 then error("Layer unavailable") end
+      select(layer)
+    end
+    local calls = T.script_dialogs(platform, {"1", "Move to Page…", "3"})
+    view_bookmarks()
+    T.list_eq(f:names(2), {"Layer 1", "Bookmark::Two"})
+    T.list_eq(f:names(3), {"Layer 1"})
+    T.eq(f.currentPage, 1)
+    T.eq(calls[4][2], "--error")
+  end},
 }

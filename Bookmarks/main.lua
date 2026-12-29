@@ -188,8 +188,15 @@ local function move_bookmark_dialog(b, numPages)
     return
   end
   if newPage == b.page then return end
-  local _, preserved = doc.delete_bookmark(b.page, b.layer)
-  doc.add_bookmark(newPage, b.title, b.eff)
+  if not doc.add_bookmark(newPage, b.title, b.eff) then
+    ui.error("Move Bookmark", "Could not add the bookmark on that page. The original was kept.")
+    return
+  end
+  local removed, preserved = doc.delete_bookmark(b.page, b.layer)
+  if not removed then
+    ui.error("Move Bookmark", "The bookmark was copied, but the original could not be removed.")
+    return
+  end
   app.setCurrentPage(newPage)
   app.scrollToPage(newPage)
   warn_preserved(preserved)
