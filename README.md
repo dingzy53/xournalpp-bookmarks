@@ -40,13 +40,19 @@ The plugin looks for these tools on your `PATH` and in the usual install locatio
 
 ### Linux, Flatpak (Xournal++ from Flathub)
 
-The Flatpak runtime already contains zenity, so dialogs work out of the box. The PDF export needs pdftk, which has to be installed **on your system** (see the table above). Xournal++ also needs permission to start it outside the sandbox:
+The Flatpak runtime provides Zenity for the dialogs. Both PDF outline import and export need pdftk installed **on your system** (see the table above). To call the host's pdftk, Xournal++ needs permission to start programs outside the sandbox.
+
+**Grant this only if you trust Xournal++ and all enabled plugins.** It lets them run any program on your system. Skip it if you only need the bookmark manager.
 
 ```bash
 flatpak override --user --talk-name=org.freedesktop.Flatpak com.github.xournalpp.xournalpp
 ```
 
-Restart Xournal++ afterwards. Be aware that this permission lets Xournal++ (and its plugins) run any program on your system, so it effectively disables the sandbox. Skip it if you don't need the export. To undo it later, run `flatpak override --user --reset com.github.xournalpp.xournalpp`.
+Restart Xournal++ afterwards. To block this access later while retaining unrelated [Flatpak overrides](https://docs.flatpak.org/en/latest/flatpak-command-reference.html), run the following command and restart Xournal++ again.
+
+```bash
+flatpak override --user --no-talk-name=org.freedesktop.Flatpak com.github.xournalpp.xournalpp
+```
 
 ### macOS
 
