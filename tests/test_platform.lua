@@ -382,4 +382,20 @@ return {
     T.eq(count, #items)
     T.truthy(#pages > 1)
   end},
+
+  {"pdftk still receives UTF-8 filenames when Lua starts with the C locale", function(T)
+    local platform = dofile("Bookmarks/bm_platform.lua")
+    if platform.IS_WINDOWS then return end
+    platform.locate = function() return {path = "/usr/bin/pdftk", host = false} end
+    platform.is_mac = function() return false end
+    platform.exec = function(cmd) return cmd, true end
+    local getenv = os.getenv
+    os.getenv = function(key)
+      if key == "LC_ALL" then return "C" end
+      return getenv(key)
+    end
+    local cmd = platform.run({"pdftk", "日本語.pdf", "dump_data_utf8"})
+    os.getenv = getenv
+    T.truthy(cmd:find("LC_ALL=C.UTF-8 ", 1, true) == 1, cmd)
+  end},
 }

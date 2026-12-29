@@ -423,6 +423,14 @@ function M.run(argv)
   if t then resolved[#resolved - #argv + 1] = t.path end
   local command = M.command_line(resolved)
   if not M.IS_WINDOWS then
+    -- Java uses the native locale for filenames even with dump_data_utf8.
+    -- Only override an ASCII locale for the affected pdftk subprocess.
+    if argv[1] == "pdftk" and command:find("[\128-\255]") and not (t and t.host) then
+      local locale = os.getenv("LC_ALL") or os.getenv("LC_CTYPE") or os.getenv("LANG") or "C"
+      if locale == "C" or locale == "POSIX" then
+        command = (M.is_mac() and "LC_ALL=en_US.UTF-8 " or "LC_ALL=C.UTF-8 ") .. command
+      end
+    end
     return M.exec(command .. " 2>/dev/null")
   end
   local script = M.temp_path(".cmd")
