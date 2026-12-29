@@ -505,4 +505,23 @@ return {
     T.truthy(ok)
     T.eq(f.messages[1].error, true)
   end},
+
+  {"the PDF save dialog cannot overwrite the open Xournal++ document", function(T)
+    local f = doc()
+    local p = T.load_plugin(f)
+    local original = p.temp_path(".xopp")
+    assert(p.write_file(original, "original notebook"))
+    f.xoppFilename, f.saveAsResult = original, original
+    p.find_tool = function(n) return n end
+    f.on_export = function(opts) assert(p.write_file(opts.outputFile, "export")) end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function() return "" end
+    pdf.write_outline = function(_, to) return p.write_file(to, "new PDF") end
+    export_with_bookmarks()
+    local content = p.read_file(original)
+    p.remove_temp(original)
+    T.eq(content, "original notebook")
+    T.eq(f.messages[1].error, true)
+    T.eq(#f.exported, 0)
+  end},
 }

@@ -299,6 +299,11 @@ end
 export_to = function(path)
   if not path or path == "" then return end -- Cancelled
   local structure = app.getDocumentStructure()
+  local notebook = structure.xoppFilename or ""
+  if path == notebook or (platform.IS_WINDOWS and path:lower():gsub("/", "\\") == notebook:lower():gsub("/", "\\")) then
+    show_msg("Choose a PDF filename different from the open Xournal++ document.", true)
+    return
+  end
 
   -- Export the base PDF from Xournal++ into a temporary file
   local tempPdf = platform.temp_path(".pdf")
