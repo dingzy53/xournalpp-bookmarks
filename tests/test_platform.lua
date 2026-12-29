@@ -332,4 +332,36 @@ return {
     T.eq(first.file_size(a), nil)
     T.eq(second.file_size(b), nil)
   end},
+
+  {"cross-device export does not truncate an existing PDF on copy failure", function(T)
+    local platform = require("bm_platform")
+    local src = assert(platform.temp_path(".pdf"))
+    local dest = assert(platform.temp_path(".pdf"))
+    assert(platform.write_file(src, "new"))
+    assert(platform.write_file(dest, "original"))
+    local rename, copy, saved_app = os.rename, platform.copy_file, _G.app
+    _G.app = nil
+    os.rename = function(from, to)
+      if from == src then return nil, "cross-device link" end
+      return rename(from, to)
+    end
+    platform.copy_file = function(_, to)
+      platform.write_file(to, "partial")
+      return false
+    end
+    local moved = platform.move_file(src, dest)
+    local unchanged = platform.read_file(dest)
+    local source = platform.read_file(src)
+    platform.copy_file = copy
+    local retried = platform.move_file(src, dest)
+    os.rename, _G.app = rename, saved_app
+    local final = platform.read_file(dest)
+    platform.remove_temp(src)
+    platform.remove_temp(dest)
+    T.eq(moved, false)
+    T.eq(unchanged, "original")
+    T.eq(source, "new")
+    T.eq(retried, true)
+    T.eq(final, "new")
+  end},
 }

@@ -216,18 +216,27 @@ function M.copy_file(from, to)
   return complete and read_closed and written and true or false
 end
 
--- Move a file to its final destination (overwriting it). Prefers
--- app.glib_rename, which takes UTF-8 paths and works across file systems.
--- Returns true, or false and an error message.
-function M.move_file(from, to)
+local function rename_file(from, to)
   if app and app.glib_rename then
     local ok, res = pcall(app.glib_rename, from, to)
     if ok and res then return true end
   end
-  if os.rename(from, to) then return true end
-  if M.copy_file(from, to) then
-    os.remove(from)
-    return true
+  return os.rename(from, to)
+end
+
+-- When a rename crosses filesystems, finish the copy beside the chosen
+-- destination before replacing it. A failed copy must leave the old PDF intact.
+function M.move_file(from, to)
+  if rename_file(from, to) then return true end
+  local parent = to:match(M.IS_WINDOWS and "^(.*[/\\])" or "^(.*/)") or "."
+  local staged = M.temp_path(".pdf", parent)
+  if staged then
+    local moved = M.copy_file(from, staged) and rename_file(staged, to)
+    M.remove_temp(staged)
+    if moved then
+      os.remove(from)
+      return true
+    end
   end
   return false, "Could not write the exported PDF to:\n" .. tostring(to)
 end
