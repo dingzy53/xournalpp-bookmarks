@@ -486,4 +486,23 @@ return {
     T.list_eq(f:names(1), {"Bookmark::Imported", "Ink", "Recovered: Legacy"})
     T.eq(f.pages[1].layers[3].visible, true)
   end},
+
+  {"a thrown export error removes partial temporary files and reports the failure", function(T)
+    local f = doc()
+    local platform = T.load_plugin(f)
+    f.saveAsResult = "unused.pdf"
+    platform.find_tool = function(n) return n end
+    local temp
+    f.on_export = function(opts)
+      temp = opts.outputFile
+      assert(platform.write_file(temp, "partial"))
+      error("export interrupted")
+    end
+    local ok = pcall(export_with_bookmarks)
+    local leftover = platform.file_size(temp)
+    if leftover then platform.remove_temp(temp) end
+    T.eq(leftover, nil)
+    T.truthy(ok)
+    T.eq(f.messages[1].error, true)
+  end},
 }

@@ -306,8 +306,8 @@ export_to = function(path)
     show_msg("Could not create a temporary folder for PDF export.", true)
     return
   end
-  app.export({outputFile = tempPdf})
-  local size = platform.file_size(tempPdf)
+  local exported = pcall(app.export, {outputFile = tempPdf})
+  local size = exported and platform.file_size(tempPdf)
   if not size or size == 0 then
     platform.remove_temp(tempPdf)
     show_msg("Xournal++ could not export the document to PDF.", true)
