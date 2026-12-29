@@ -64,6 +64,9 @@ function M.choose_rows(title, text, columns, rows, opts)
     for _, c in ipairs(columns) do table.insert(base, "--column=" .. c) end
     table.insert(base, "--hide-column=1")
     table.insert(base, "--print-column=1")
+    -- GNOME parses options even after positional values. A title such as
+    -- "--version" must remain a cell in the bookmark list.
+    table.insert(base, "--")
   else
     table.insert(base, "--column=" .. table.concat(columns, " — "))
   end

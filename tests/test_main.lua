@@ -251,7 +251,7 @@ return {
     view_bookmarks()
     T.eq(f.currentPage, 2)
     local joined = table.concat(calls[1], " ")
-    T.truthy(joined:find("--hide-column=1 --print-column=1 1 Page 2 Two", 1, true), joined)
+    T.truthy(joined:find("--hide-column=1 --print-column=1 -- 1 Page 2 Two", 1, true), joined)
   end},
 
   {"missing zenity shows an install hint instead of failing silently", function(T)
@@ -540,5 +540,14 @@ return {
     T.eq(content, nil)
     T.eq(f.messages[1].error, true)
     T.truthy(f.messages[1].msg:find("zenity", 1, true))
+  end},
+
+  {"titles that resemble Zenity switches remain list data", function(T)
+    local f = Fake.new({pages = {{layers = {{name = "Bookmark::--version"}}}}})
+    local p = T.load_plugin(f)
+    local calls = T.script_dialogs(p, {false})
+    view_bookmarks()
+    local line = table.concat(calls[1], " ")
+    T.truthy(line:find("--print-column=1 -- 1 Page 1 --version", 1, true), line)
   end},
 }
