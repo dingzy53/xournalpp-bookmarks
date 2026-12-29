@@ -40,8 +40,9 @@ end
 
 -- Add one or more bookmarks ({page, title, level}) in a single document scan,
 -- preserving each visited page's active layer and the user's current page.
+-- The second result gives the layer offsets needed to replace older bookmarks.
 function M.add_bookmarks(entries)
-  if #entries == 0 then return 0 end
+  if #entries == 0 then return 0, {} end
   local s = app.getDocumentStructure()
   local by_page = {}
   for _, e in ipairs(entries) do
@@ -57,7 +58,7 @@ function M.add_bookmarks(entries)
 
   local orig_page = s.currentPage
   local cur_page = orig_page
-  local added = 0
+  local added, offsets = 0, {}
   for _, page in ipairs(sorted_pages(by_page, false)) do
     local info = s.pages[page]
     local orig_layer = info.currentLayer
@@ -82,10 +83,11 @@ function M.add_bookmarks(entries)
       end
       local restored = orig_layer > last_bm and (orig_layer + #list) or orig_layer
       set_layer_clamped(restored, #info.layers + #list)
+      offsets[page] = {after = last_bm, count = #list}
     end
   end
   if cur_page ~= orig_page then app.setCurrentPage(orig_page) end
-  return added
+  return added, offsets
 end
 
 -- Add a hidden bookmark layer below user layers on `page`.

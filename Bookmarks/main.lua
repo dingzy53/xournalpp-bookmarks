@@ -404,20 +404,32 @@ function import_pdf_outline()
   end
 
   local existing = model.collect(structure)
-  local preserved = 0
+  local replace = false
   if #existing > 0 and #to_add > 0 then
     if not need("zenity") then return end
     local choices = {"Replace all existing bookmarks", "Keep existing bookmarks and add the imported ones"}
     local c = ui.choose("Import Bookmarks from PDF Outline",
       "This document already has bookmarks.", "Existing bookmarks", choices)
     if not c then return end
-    if c == 1 then
-      local _, p = doc.delete_bookmarks(existing)
-      preserved = p or 0
-    end
+    replace = c == 1
   end
 
-  local imported = doc.add_bookmarks(to_add)
+  local imported, offsets = doc.add_bookmarks(to_add)
+  if imported < #to_add then
+    show_msg(string.format("Only %d of %d bookmarks could be added. Existing bookmarks were kept.",
+      imported, #to_add), true)
+    return
+  end
+  local preserved = 0
+  if replace then
+    -- Inserting the new layers may have shifted older bookmarks above user layers.
+    for _, b in ipairs(existing) do
+      local shift = offsets[b.page]
+      if shift and b.layer > shift.after then b.layer = b.layer + shift.count end
+    end
+    local _, p = doc.delete_bookmarks(existing)
+    preserved = p
+  end
 
   local msg = string.format("Imported %d bookmark%s from the PDF outline.", imported, imported == 1 and "" or "s")
   if skipped > 0 then

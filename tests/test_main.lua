@@ -445,4 +445,45 @@ return {
     T.eq(f.currentPage, 1)
     T.eq(calls[4][2], "--error")
   end},
+
+  {"a partial PDF import does not discard the old bookmarks", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 1, layers = {{name = "Bookmark::Old"}, {name = "Ink"}}},
+      {pdfPage = 2},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: One\nBookmarkPageNumber: 1\n" ..
+        "BookmarkBegin\nBookmarkTitle: Two\nBookmarkPageNumber: 2\n"
+    end
+    local select = app.setCurrentLayer
+    app.setCurrentLayer = function(layer)
+      if f.currentPage == 2 then error("Layer unavailable") end
+      select(layer)
+    end
+    T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Old", "Bookmark::One", "Ink"})
+    T.eq(f.messages[1].error, true)
+    T.truthy(f.messages[1].msg:find("kept", 1, true))
+  end},
+
+  {"replacing mixed legacy layers deletes only original bookmark layers", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 1, layers = {
+        {name = "Bookmark::Old"}, {name = "Ink"}, {name = "Bookmark::Legacy", annotated = true},
+      }},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    require("bm_pdf").read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: Imported\nBookmarkPageNumber: 1\n"
+    end
+    T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Imported", "Ink", "Recovered: Legacy"})
+    T.eq(f.pages[1].layers[3].visible, true)
+  end},
 }
