@@ -47,8 +47,9 @@ function M.is_mac()
 end
 
 -- Longest command line we generate. cmd.exe rejects lines over 8191 characters
--- (after expansion), so stay well below that on Windows.
-M.MAX_COMMAND_LENGTH = M.IS_WINDOWS and 7000 or 1000000
+-- (after expansion). On Linux io.popen passes the entire command as one
+-- argument to sh, typically limited to 128 KiB. Leave room for tool paths.
+M.MAX_COMMAND_LENGTH = M.IS_WINDOWS and 7000 or 100000
 
 --------------------------------------------------------------------------------
 -- Quoting

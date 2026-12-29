@@ -364,4 +364,22 @@ return {
     T.eq(retried, true)
     T.eq(final, "new")
   end},
+
+  {"large lists fit the POSIX shell's single argument limit", function(T)
+    local platform = require("bm_platform")
+    if platform.IS_WINDOWS then return end
+    package.loaded.bm_ui = nil
+    local items = {}
+    for i = 1, 1500 do items[i] = "Page " .. i .. " " .. string.rep("a", 90) end
+    local pages = require("bm_ui").paginate({"true"}, items)
+    local count = 0
+    for _, page in ipairs(pages) do
+      local argv = {"true"}
+      for _, i in ipairs(page) do argv[#argv + 1] = items[i] end
+      T.truthy(platform.execute(argv), "shell could not start the list command")
+      count = count + #page
+    end
+    T.eq(count, #items)
+    T.truthy(#pages > 1)
+  end},
 }
