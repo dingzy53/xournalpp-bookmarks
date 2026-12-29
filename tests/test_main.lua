@@ -420,4 +420,13 @@ return {
     T.eq(#calls, 0)
     T.truthy(f.messages[1].msg:find("skipped", 1, true))
   end},
+
+  {"failed layer selection does not insert into a different layer stack", function(T)
+    local f = Fake.new({pages = {{layers = {{name = "One"}, {name = "Two"}}, current = 2}}})
+    T.load_plugin(f)
+    app.setCurrentLayer = function() error("Layer unavailable") end
+    T.eq(require("bm_doc").add_bookmark(1, "Title", 1), false)
+    T.list_eq(f:names(1), {"One", "Two"})
+    T.eq(f.pages[1].current, 2)
+  end},
 }
