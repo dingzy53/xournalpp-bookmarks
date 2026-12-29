@@ -386,9 +386,19 @@ function import_pdf_outline()
     if n and n > 0 and not page_of[n] then page_of[n] = i end
   end
 
+  local to_add, skipped = {}, 0
+  for _, e in ipairs(entries) do
+    local page = page_of[e.page]
+    if page then
+      to_add[#to_add + 1] = {page = page, title = e.title, level = model.clamp_level(e.level)}
+    else
+      skipped = skipped + 1
+    end
+  end
+
   local existing = model.collect(structure)
   local preserved = 0
-  if #existing > 0 then
+  if #existing > 0 and #to_add > 0 then
     if not need("zenity") then return end
     local choices = {"Replace all existing bookmarks", "Keep existing bookmarks and add the imported ones"}
     local c = ui.choose("Import Bookmarks from PDF Outline",
@@ -400,15 +410,6 @@ function import_pdf_outline()
     end
   end
 
-  local to_add, skipped = {}, 0
-  for _, e in ipairs(entries) do
-    local page = page_of[e.page]
-    if page then
-      to_add[#to_add + 1] = {page = page, title = e.title, level = model.clamp_level(e.level)}
-    else
-      skipped = skipped + 1
-    end
-  end
   local imported = doc.add_bookmarks(to_add)
 
   local msg = string.format("Imported %d bookmark%s from the PDF outline.", imported, imported == 1 and "" or "s")

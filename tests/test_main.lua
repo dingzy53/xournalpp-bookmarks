@@ -403,4 +403,21 @@ return {
     T.list_eq(f:names(1), {"Bookmark::Cover", "Layer 1"})
     T.eq(f.pages[1].current, 0)
   end},
+
+  {"replace keeps all bookmarks when none of the PDF pages is in the document", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 4, layers = {{name = "Bookmark::Only copy"}, {name = "Ink"}}},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: Removed\nBookmarkLevel: 1\nBookmarkPageNumber: 2\n"
+    end
+    local calls = T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Only copy", "Ink"})
+    T.eq(#calls, 0)
+    T.truthy(f.messages[1].msg:find("skipped", 1, true))
+  end},
 }
