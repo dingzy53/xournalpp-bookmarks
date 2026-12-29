@@ -60,7 +60,7 @@ flatpak override --user --no-talk-name=org.freedesktop.Flatpak com.github.xourna
 brew install zenity pdftk-java
 ```
 
-`brew install zenity` installs native macOS dialogs via [ncruces/zenity](https://github.com/ncruces/zenity).
+The [Homebrew core formula](https://formulae.brew.sh/formula/zenity) provides GNOME Zenity with GTK dialogs. For native macOS dialogs, use `brew install ncruces/tap/zenity` from [ncruces/zenity](https://github.com/ncruces/zenity) in place of the core Zenity formula.
 
 **Without Xcode (macOS 14 Sonoma, older macOS, or Intel Macs):** Homebrew's `openjdk` formula only has bottles for Apple Silicon on macOS 15+. On older versions or Intel Macs, `brew install pdftk-java` tries to build OpenJDK from source, which needs full Xcode (Command Line Tools alone are not enough). Instead, install zenity and [Eclipse Temurin](https://adoptium.net/), then wrap `pdftk-all.jar` from [pdftk-java releases](https://gitlab.com/pdftk-java/pdftk/-/releases) in `~/.local/bin/pdftk`:
 
