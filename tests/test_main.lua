@@ -550,4 +550,21 @@ return {
     local line = table.concat(calls[1], " ")
     T.truthy(line:find("--print-column=1 -- 1 Page 1 --version", 1, true), line)
   end},
+
+  {"single-column selection can rename the second of two identical bookmarks", function(T)
+    local f = Fake.new({pages = {{layers = {
+      {name = "Bookmark::Duplicate"}, {name = "Bookmark::Duplicate"}, {name = "Layer"},
+    }}}})
+    local p = T.load_plugin(f)
+    p.zenity_flavor = function() return "ncruces" end
+    local call = 0
+    p.run_zenity = function(argv)
+      call = call + 1
+      if call == 1 then return argv[#argv] end
+      if call == 2 then return "Rename…" end
+      if call == 3 then return "Second" end
+    end
+    view_bookmarks()
+    T.list_eq(f:names(1), {"Bookmark::Duplicate", "Bookmark::Second", "Layer"})
+  end},
 }
