@@ -330,7 +330,11 @@ export_to = function(path)
   local bookmarks = model.collect(structure)
   local keep_existing = false
   local existing = pdf.count_outline(dump)
-  if existing > 0 and #bookmarks > 0 and platform.find_tool("zenity") then
+  if existing > 0 and #bookmarks > 0 then
+    if not need("zenity") then
+      platform.remove_temp(tempPdf)
+      return
+    end
     local choices = {"Replace it with the plugin bookmarks", "Keep it and append the plugin bookmarks"}
     local idx = ui.choose("Export to PDF with Bookmarks",
       "The exported PDF already has an outline with " .. existing .. " entries (from the background PDF).",

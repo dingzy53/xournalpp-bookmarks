@@ -524,4 +524,21 @@ return {
     T.eq(f.messages[1].error, true)
     T.eq(#f.exported, 0)
   end},
+
+  {"export does not silently replace the background outline without zenity", function(T)
+    local f = doc()
+    local p = T.load_plugin(f)
+    p.find_tool = function(n) if n == "pdftk" then return n end end
+    f.saveAsResult = p.temp_path(".pdf")
+    f.on_export = function(opts) assert(p.write_file(opts.outputFile, "export")) end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function() return "BookmarkBegin\nBookmarkTitle: Title\nBookmarkPageNumber: 1\n" end
+    pdf.write_outline = function(_, to) return p.write_file(to, "replaced") end
+    export_with_bookmarks()
+    local content = p.read_file(f.saveAsResult)
+    p.remove_temp(f.saveAsResult)
+    T.eq(content, nil)
+    T.eq(f.messages[1].error, true)
+    T.truthy(f.messages[1].msg:find("zenity", 1, true))
+  end},
 }
