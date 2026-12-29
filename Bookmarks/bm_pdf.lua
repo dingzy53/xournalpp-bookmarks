@@ -32,9 +32,10 @@ end
 -- Read pdftk's metadata dump of `pdf`. Returns the text or nil, error.
 function M.read_dump(pdf)
   local data = platform.temp_path(".txt")
+  if not data then return nil, "Could not create a temporary folder for PDF metadata." end
   local ok = platform.execute({"pdftk", pdf, "dump_data_utf8", "output", data})
   local dump = ok and platform.read_file(data)
-  os.remove(data)
+  platform.remove_temp(data)
   if not dump then return nil, "Failed to read PDF metadata with pdftk." end
   return dump
 end
@@ -94,8 +95,9 @@ function M.write_outline(src, dst, dump, bookmarks, opts)
   opts = opts or {}
   if not opts.keep_existing then dump = M.strip_outline(dump) end
   local data = platform.temp_path(".txt")
+  if not data then return false, "Could not create a temporary folder for PDF metadata." end
   if not platform.write_file(data, dump .. M.bookmark_records(bookmarks)) then
-    os.remove(data)
+    platform.remove_temp(data)
     return false, "Failed to write temporary metadata file."
   end
   local ok = platform.execute({"pdftk", src, "update_info_utf8", data, "output", dst})
@@ -104,13 +106,13 @@ function M.write_outline(src, dst, dump, bookmarks, opts)
     -- Xournal++ 1.3.8 QPDF exports write a direct /Info dictionary that crashes
     -- pdftk-java update_info_utf8; rewriting with `cat` converts it to an indirect object.
     local norm = platform.temp_path(".pdf")
-    if platform.execute({"pdftk", src, "cat", "output", norm}) then
+    if norm and platform.execute({"pdftk", src, "cat", "output", norm}) then
       ok = platform.execute({"pdftk", norm, "update_info_utf8", data, "output", dst})
     end
-    os.remove(norm)
+    platform.remove_temp(norm)
     if not ok then os.remove(dst) end
   end
-  os.remove(data)
+  platform.remove_temp(data)
   if not ok then return false, "Failed to create PDF with bookmarks using pdftk." end
   return true
 end

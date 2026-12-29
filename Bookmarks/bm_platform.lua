@@ -118,16 +118,43 @@ function M.temp_dir()
   return os.getenv("TMPDIR") or "/tmp"
 end
 
-math.randomseed(os.time())
 local counter = 0
--- A fresh path in the temp dir. Only ASCII is added to the directory name.
-function M.temp_path(suffix)
-  counter = counter + 1
+local temp_dirs = {}
+
+-- Reserve the directory atomically. The name alone cannot protect against
+-- another plugin instance or an existing symlink in the system temp folder.
+function M.temp_path(suffix, parent)
   local sep = M.IS_WINDOWS and "\\" or "/"
-  local dir = M.temp_dir():gsub("[/\\]+$", "")
-  local name = string.format("xopp_bookmarks_%d_%d_%d%s", os.time(), math.random(100000, 999999), counter,
-    suffix or "")
-  return dir .. sep .. name
+  local dir = (parent or M.temp_dir()):gsub(M.IS_WINDOWS and "[/\\]+$" or "/+$", "")
+  if dir:find("[%z\1-\31]") or (M.IS_WINDOWS and dir:find('[%%!"]')) then return nil end
+  if dir:sub(1, 1) == "-" then dir = "." .. sep .. dir end
+  for _ = 1, 8 do
+    counter = counter + 1
+    local name = string.format("xopp_bookmarks_%d_%d_%d", os.time(), math.random(100000, 999999), counter)
+    local folder = dir .. sep .. name
+    local command = M.IS_WINDOWS and ("mkdir " .. M.quote(folder) .. " 2>NUL")
+      or ("mkdir -m 700 " .. M.quote(folder) .. " 2>/dev/null")
+    if os.execute(command) then
+      local path = folder .. sep .. "data" .. (suffix or "")
+      temp_dirs[path] = folder
+      return path
+    end
+  end
+  return nil
+end
+
+function M.remove_temp(path)
+  if not path then return end
+  os.remove(path)
+  local dir = temp_dirs[path]
+  if dir then
+    temp_dirs[path] = nil
+    if M.IS_WINDOWS then
+      os.execute("rmdir " .. M.quote(dir) .. " 2>NUL")
+    else
+      os.remove(dir)
+    end
+  end
 end
 
 local function strip_extension(path)
@@ -389,12 +416,16 @@ function M.run(argv)
     return M.exec(command .. " 2>/dev/null")
   end
   local script = M.temp_path(".cmd")
-  if not M.write_file(script, M.windows_script(command .. " 2>NUL")) then return nil, false end
+  if not script then return nil, false end
+  if not M.write_file(script, M.windows_script(command .. " 2>NUL")) then
+    M.remove_temp(script)
+    return nil, false
+  end
   -- io.popen runs `cmd.exe /c <command>`. With more than two quotes cmd.exe
   -- always strips just the outermost pair, so ""<path>"" keeps the path
   -- quoted even when it contains spaces, ( ) or &.
   local out, ok = M.exec('""' .. script .. '""')
-  os.remove(script)
+  M.remove_temp(script)
   return out, ok
 end
 

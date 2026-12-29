@@ -309,4 +309,27 @@ return {
       T.eq(copied, false, failure .. " error")
     end
   end},
+
+  {"overlapping plugin instances reserve distinct private temporary paths", function(T)
+    local now = os.time
+    os.time = function() return 1700000000 end
+    local first = dofile("Bookmarks/bm_platform.lua")
+    local a = first.temp_path(".pdf")
+    local second = dofile("Bookmarks/bm_platform.lua")
+    local b = second.temp_path(".pdf")
+    os.time = now
+    T.truthy(a and b and a ~= b, "both plugins would write the same file")
+    T.truthy(first.write_file(a, "one"))
+    T.truthy(second.write_file(b, "two"))
+    T.eq(first.read_file(a), "one")
+    if not first.IS_WINDOWS then
+      local dir = a:match("^(.*)/[^/]+$")
+      local mode = first.exec("LC_ALL=C ls -ld " .. first.quote(dir))
+      T.eq(mode:sub(1, 10), "drwx------")
+    end
+    first.remove_temp(a)
+    second.remove_temp(b)
+    T.eq(first.file_size(a), nil)
+    T.eq(second.file_size(b), nil)
+  end},
 }

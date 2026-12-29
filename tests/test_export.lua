@@ -4,6 +4,7 @@
 -- Integration tests for the export pipeline. They run the real `pdftk`
 -- (skipped when it is not installed) on a generated PDF.
 local Fake = require("fake_app")
+local fixtures = require("bm_platform")
 
 -- Minimal valid PDF with `n` empty pages and, optionally, an existing outline.
 local function make_pdf(path, n, outline_titles, opts)
@@ -74,8 +75,8 @@ end
 
 local function setup(T, opts)
   local platform = require("bm_platform")
-  local src = platform.temp_path("_src.pdf")
-  local out = platform.temp_path("_out.pdf")
+  local src = fixtures.temp_path("_src.pdf")
+  local out = fixtures.temp_path("_out.pdf")
   make_pdf(src, 3, opts.outline, opts)
   local f = Fake.new({pages = opts.pages, saveAsResult = out, xoppFilename = "/home/u/notes.xopp",
     no_saveAs = opts.no_saveAs})
@@ -114,8 +115,8 @@ return {
     export_with_bookmarks()
     T.list_eq(outline_of(out), {"R&D <draft> &#65;@1:1", "日本語 ü 🙂@1:2", "Page 2@1:2", "tab here@1:3"})
     T.eq(f.messages[#f.messages].error, false, f.messages[#f.messages].msg)
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"existing background outline is replaced by default choice", function(T)
@@ -128,8 +129,8 @@ return {
     export_with_bookmarks()
     T.eq(#calls, 1, "user was asked")
     T.list_eq(outline_of(out), {"Mine@1:1"})
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"existing background outline can be kept", function(T)
@@ -140,8 +141,8 @@ return {
     T.script_dialogs(platform, {"Keep it and append the plugin bookmarks"})
     export_with_bookmarks()
     T.list_eq(outline_of(out), {"Orig1@1:1", "Orig2@1:1", "Mine@1:2"})
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"cancelling the outline question aborts the export", function(T)
@@ -152,7 +153,8 @@ return {
     T.script_dialogs(platform, {false})
     export_with_bookmarks()
     T.eq(io.open(out, "rb"), nil, "no output written")
-    os.remove(src)
+    fixtures.remove_temp(out)
+    fixtures.remove_temp(src)
   end},
 
   {"strip_outline removes only bookmark records", function(T)
@@ -174,7 +176,8 @@ return {
     }})
     local dest = platform.temp_dir() .. "/bm test R&D <1> ü 日本 's.pdf"
     f.saveAsResult = dest
-    before[src:match("[^/]+$")] = true
+    before[src:match("([^/]+)/[^/]+$")] = true
+    before[out:match("([^/]+)/[^/]+$")] = true
     export_with_bookmarks()
     T.list_eq(outline_of(dest), {"A@1:1"})
     T.list_eq(leftover_temp_files(p, before), {}, "leftover temp files")
@@ -182,7 +185,8 @@ return {
     T.truthy(f.messages[#f.messages].msg:find("R&D <1>", 1, true), f.messages[#f.messages].msg)
     T.truthy(not f.messages[#f.messages].msg:find("&amp;", 1, true), f.messages[#f.messages].msg)
     os.remove(dest)
-    os.remove(src)
+    fixtures.remove_temp(out)
+    fixtures.remove_temp(src)
   end},
 
   {"export uses the blocking app.saveAs and reports after its dialog closed", function(T)
@@ -195,8 +199,8 @@ return {
     T.list_eq(outline_of(out), {"Sync@1:1"})
     T.eq(#f.messages, 1, "one result message")
     T.eq(f.messages[1].error, false, f.messages[1].msg)
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"cancelling the save dialog exports nothing and shows no message", function(T)
@@ -230,8 +234,8 @@ return {
     f.pending_save(out)
     T.list_eq(outline_of(out), {"Async@1:1"})
     T.eq(f.messages[#f.messages].error, false, f.messages[#f.messages].msg)
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"export reports a failed Xournal++ export", function(T)
@@ -260,23 +264,23 @@ return {
       local json = platform.run({"qpdf", "--json", "--json-key=outlines", out}) or ""
       T.truthy(json:find('"title": "1.1.1"', 1, true), "nested entry present")
     end
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
   end},
 
   {"import background PDF outline with levels and page mapping", function(T)
     if not have_pdftk() then return end
     local platform = require("bm_platform")
     local pdf = require("bm_pdf")
-    local plain = platform.temp_path("_plain.pdf")
-    local bg = platform.temp_path("_bg ü.pdf")
+    local plain = fixtures.temp_path("_plain.pdf")
+    local bg = fixtures.temp_path("_bg ü.pdf")
     make_pdf(plain, 3)
     local dump = assert(pdf.read_dump(plain))
     assert(pdf.write_outline(plain, bg, dump, {
       {page = 1, title = "Ch 1 & intro", eff = 1}, {page = 2, title = "1.1 日本", eff = 2},
       {page = 3, title = "1.1.1", eff = 3}, {page = 3, title = "Ch 2", eff = 1},
     }))
-    os.remove(plain)
+    fixtures.remove_temp(plain)
     -- page 2 is an inserted blank page; PDF page 2 is shown on page 3
     local f = Fake.new({pdfBackgroundFilename = bg, pages = {
       {pdfPage = 1}, {pdfPage = 0}, {pdfPage = 2}, {pdfPage = 3},
@@ -307,7 +311,7 @@ return {
     import_pdf_outline()
     T.list_eq(f:names(4), {"Bookmark::### 1.1.1", "Bookmark::Ch 2", "Layer 1"})
     T.list_eq(f:names(1), {"Bookmark::Ch 1 & intro", "Layer 1"})
-    os.remove(bg)
+    fixtures.remove_temp(bg)
   end},
 
   {"import reports missing background PDF and skipped pages", function(T)
@@ -333,12 +337,13 @@ return {
       {layers = {{name = "L"}, {name = "Bookmark::Ch 2"}}},
       {},
     }})
-    before[src:match("[^/]+$")] = true
+    before[src:match("([^/]+)/[^/]+$")] = true
+    before[out:match("([^/]+)/[^/]+$")] = true
     export_with_bookmarks()
     T.eq(f.messages[#f.messages].error, false, f.messages[#f.messages].msg)
     T.list_eq(outline_of(out), {"Ch 1@1:1", "1.1@2:1", "Ch 2@1:2"})
-    os.remove(src)
-    os.remove(out)
+    fixtures.remove_temp(src)
+    fixtures.remove_temp(out)
     T.list_eq(leftover_temp_files(p, before), {}, "leftover temp files")
   end},
 }

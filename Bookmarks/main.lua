@@ -302,17 +302,21 @@ export_to = function(path)
 
   -- Export the base PDF from Xournal++ into a temporary file
   local tempPdf = platform.temp_path(".pdf")
+  if not tempPdf then
+    show_msg("Could not create a temporary folder for PDF export.", true)
+    return
+  end
   app.export({outputFile = tempPdf})
   local size = platform.file_size(tempPdf)
   if not size or size == 0 then
-    os.remove(tempPdf)
+    platform.remove_temp(tempPdf)
     show_msg("Xournal++ could not export the document to PDF.", true)
     return
   end
 
   local dump, err = pdf.read_dump(tempPdf)
   if not dump then
-    os.remove(tempPdf)
+    platform.remove_temp(tempPdf)
     show_msg(err, true)
     return
   end
@@ -327,7 +331,7 @@ export_to = function(path)
       "The exported PDF already has an outline with " .. existing .. " entries (from the background PDF).",
       "Existing outline", choices)
     if not idx then
-      os.remove(tempPdf)
+      platform.remove_temp(tempPdf)
       return
     end
     keep_existing = (idx == 2)
@@ -339,13 +343,18 @@ export_to = function(path)
   -- GLib copes with non-ASCII paths on Windows and with paths that only
   -- exist inside the Flatpak sandbox, which pdftk might not.
   local tempOut = platform.temp_path(".pdf")
+  if not tempOut then
+    platform.remove_temp(tempPdf)
+    show_msg("Could not create a temporary folder for PDF export.", true)
+    return
+  end
   local ok
   ok, err = pdf.write_outline(tempPdf, tempOut, dump, bookmarks, {keep_existing = keep_existing})
-  os.remove(tempPdf)
+  platform.remove_temp(tempPdf)
   if ok then
     ok, err = platform.move_file(tempOut, path)
   end
-  os.remove(tempOut)
+  platform.remove_temp(tempOut)
 
   if not ok then
     show_msg(err, true)
@@ -368,13 +377,16 @@ function import_pdf_outline()
   local source, temp_copy = background, nil
   if platform.needs_temp_copy(background, "pdftk") then
     local candidate = platform.temp_path(".pdf")
-    if platform.copy_file(background, candidate) then
-      temp_copy = candidate
-      source = candidate
+    if not candidate or not platform.copy_file(background, candidate) then
+      platform.remove_temp(candidate)
+      show_msg("Could not copy the background PDF into a temporary folder.", true)
+      return
     end
+    temp_copy = candidate
+    source = candidate
   end
   local dump, err = pdf.read_dump(source)
-  if temp_copy then os.remove(temp_copy) end
+  if temp_copy then platform.remove_temp(temp_copy) end
   if not dump then
     show_msg(err, true)
     return

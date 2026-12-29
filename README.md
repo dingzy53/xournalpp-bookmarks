@@ -135,7 +135,7 @@ Older versions of this plugin (and the original upstream plugin) still see neste
 ## Privacy and security
 
 - **Running programs:** `zenity` for dialogs and `pdftk` for PDF import and export (on Windows, started through `cmd.exe`). Bookmark names are quoted before they reach these programs.
-- **Temporary files:** written to the system temp folder (under Flatpak, the app's cache folder, so that the host's pdftk can reach them) and deleted afterwards.
+- **Temporary files** use separate folders under the system temp directory. Under Flatpak, the plugin uses the app's cache so that the host's pdftk can reach them. The plugin removes the files and folders afterwards.
 - **Your files:** bookmarks are stored in the `.xopp` file. An exported PDF is written only where you choose.
 - **Network:** none.
 
