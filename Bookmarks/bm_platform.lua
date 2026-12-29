@@ -175,13 +175,18 @@ function M.copy_file(from, to)
   if not i then return false end
   local o = io.open(to, "wb")
   if not o then i:close() return false end
+  local complete = false
   while true do
-    local chunk = i:read(65536)
-    if not chunk then break end
-    o:write(chunk)
+    local chunk, err = i:read(65536)
+    if not chunk then
+      complete = err == nil
+      break
+    end
+    if not o:write(chunk) then break end
   end
-  i:close()
-  return o:close() and true or false
+  local read_closed = i:close()
+  local written = o:close()
+  return complete and read_closed and written and true or false
 end
 
 -- Move a file to its final destination (overwriting it). Prefers

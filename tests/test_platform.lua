@@ -285,4 +285,28 @@ return {
     T.list_eq(calls[4], {"zenity", "--entry", "--title=T"})
     package.loaded.bm_platform = nil
   end},
+
+  {"copy_file checks read and write errors instead of reporting a truncated copy", function(T)
+    local platform = require("bm_platform")
+    local open = io.open
+    for _, failure in ipairs({"read", "write"}) do
+      local first = true
+      io.open = function(_, mode)
+        if mode == "rb" then
+          return {read = function()
+            if first then first = false return "partial" end
+            if failure == "read" then return nil, "read failed", 5 end
+          end, close = function() return true end}
+        end
+        return {write = function()
+          if failure == "write" then return nil, "full", 28 end
+          return true
+        end, close = function() return true end}
+      end
+      local ok, copied = pcall(platform.copy_file, "source", "dest")
+      io.open = open
+      T.truthy(ok)
+      T.eq(copied, false, failure .. " error")
+    end
+  end},
 }
