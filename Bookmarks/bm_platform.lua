@@ -47,8 +47,9 @@ function M.is_mac()
 end
 
 -- Longest command line we generate. cmd.exe rejects lines over 8191 characters
--- (after expansion), so stay well below that on Windows.
-M.MAX_COMMAND_LENGTH = M.IS_WINDOWS and 7000 or 1000000
+-- (after expansion). On Linux io.popen passes the entire command as one
+-- argument to sh, typically limited to 128 KiB. Leave room for tool paths.
+M.MAX_COMMAND_LENGTH = M.IS_WINDOWS and 7000 or 100000
 
 --------------------------------------------------------------------------------
 -- Quoting
@@ -118,16 +119,43 @@ function M.temp_dir()
   return os.getenv("TMPDIR") or "/tmp"
 end
 
-math.randomseed(os.time())
 local counter = 0
--- A fresh path in the temp dir. Only ASCII is added to the directory name.
-function M.temp_path(suffix)
-  counter = counter + 1
+local temp_dirs = {}
+
+-- Reserve the directory atomically. The name alone cannot protect against
+-- another plugin instance or an existing symlink in the system temp folder.
+function M.temp_path(suffix, parent)
   local sep = M.IS_WINDOWS and "\\" or "/"
-  local dir = M.temp_dir():gsub("[/\\]+$", "")
-  local name = string.format("xopp_bookmarks_%d_%d_%d%s", os.time(), math.random(100000, 999999), counter,
-    suffix or "")
-  return dir .. sep .. name
+  local dir = (parent or M.temp_dir()):gsub(M.IS_WINDOWS and "[/\\]+$" or "/+$", "")
+  if dir:find("[%z\1-\31]") or (M.IS_WINDOWS and dir:find('[%%!"]')) then return nil end
+  if dir:sub(1, 1) == "-" then dir = "." .. sep .. dir end
+  for _ = 1, 8 do
+    counter = counter + 1
+    local name = string.format("xopp_bookmarks_%d_%d_%d", os.time(), math.random(100000, 999999), counter)
+    local folder = dir .. sep .. name
+    local command = M.IS_WINDOWS and ("mkdir " .. M.quote(folder) .. " 2>NUL")
+      or ("mkdir -m 700 " .. M.quote(folder) .. " 2>/dev/null")
+    if os.execute(command) then
+      local path = folder .. sep .. "data" .. (suffix or "")
+      temp_dirs[path] = folder
+      return path
+    end
+  end
+  return nil
+end
+
+function M.remove_temp(path)
+  if not path then return end
+  os.remove(path)
+  local dir = temp_dirs[path]
+  if dir then
+    temp_dirs[path] = nil
+    if M.IS_WINDOWS then
+      os.execute("rmdir " .. M.quote(dir) .. " 2>NUL")
+    else
+      os.remove(dir)
+    end
+  end
 end
 
 local function strip_extension(path)
@@ -175,27 +203,41 @@ function M.copy_file(from, to)
   if not i then return false end
   local o = io.open(to, "wb")
   if not o then i:close() return false end
+  local complete = false
   while true do
-    local chunk = i:read(65536)
-    if not chunk then break end
-    o:write(chunk)
+    local chunk, err = i:read(65536)
+    if not chunk then
+      complete = err == nil
+      break
+    end
+    if not o:write(chunk) then break end
   end
-  i:close()
-  return o:close() and true or false
+  local read_closed = i:close()
+  local written = o:close()
+  return complete and read_closed and written and true or false
 end
 
--- Move a file to its final destination (overwriting it). Prefers
--- app.glib_rename, which takes UTF-8 paths and works across file systems.
--- Returns true, or false and an error message.
-function M.move_file(from, to)
+local function rename_file(from, to)
   if app and app.glib_rename then
     local ok, res = pcall(app.glib_rename, from, to)
     if ok and res then return true end
   end
-  if os.rename(from, to) then return true end
-  if M.copy_file(from, to) then
-    os.remove(from)
-    return true
+  return os.rename(from, to)
+end
+
+-- When a rename crosses filesystems, finish the copy beside the chosen
+-- destination before replacing it. A failed copy must leave the old PDF intact.
+function M.move_file(from, to)
+  if rename_file(from, to) then return true end
+  local parent = to:match(M.IS_WINDOWS and "^(.*[/\\])" or "^(.*/)") or "."
+  local staged = M.temp_path(".pdf", parent)
+  if staged then
+    local moved = M.copy_file(from, staged) and rename_file(staged, to)
+    M.remove_temp(staged)
+    if moved then
+      os.remove(from)
+      return true
+    end
   end
   return false, "Could not write the exported PDF to:\n" .. tostring(to)
 end
@@ -381,15 +423,27 @@ function M.run(argv)
   if t then resolved[#resolved - #argv + 1] = t.path end
   local command = M.command_line(resolved)
   if not M.IS_WINDOWS then
+    -- Java uses the native locale for filenames even with dump_data_utf8.
+    -- Only override an ASCII locale for the affected pdftk subprocess.
+    if argv[1] == "pdftk" and command:find("[\128-\255]") and not (t and t.host) then
+      local locale = os.getenv("LC_ALL") or os.getenv("LC_CTYPE") or os.getenv("LANG") or "C"
+      if locale == "C" or locale == "POSIX" then
+        command = (M.is_mac() and "LC_ALL=en_US.UTF-8 " or "LC_ALL=C.UTF-8 ") .. command
+      end
+    end
     return M.exec(command .. " 2>/dev/null")
   end
   local script = M.temp_path(".cmd")
-  if not M.write_file(script, M.windows_script(command .. " 2>NUL")) then return nil, false end
+  if not script then return nil, false end
+  if not M.write_file(script, M.windows_script(command .. " 2>NUL")) then
+    M.remove_temp(script)
+    return nil, false
+  end
   -- io.popen runs `cmd.exe /c <command>`. With more than two quotes cmd.exe
   -- always strips just the outermost pair, so ""<path>"" keeps the path
   -- quoted even when it contains spaces, ( ) or &.
   local out, ok = M.exec('""' .. script .. '""')
-  os.remove(script)
+  M.remove_temp(script)
   return out, ok
 end
 

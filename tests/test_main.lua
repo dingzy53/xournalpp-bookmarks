@@ -251,7 +251,7 @@ return {
     view_bookmarks()
     T.eq(f.currentPage, 2)
     local joined = table.concat(calls[1], " ")
-    T.truthy(joined:find("--hide-column=1 --print-column=1 1 Page 2 Two", 1, true), joined)
+    T.truthy(joined:find("--hide-column=1 --print-column=1 -- 1 Page 2 Two", 1, true), joined)
   end},
 
   {"missing zenity shows an install hint instead of failing silently", function(T)
@@ -402,5 +402,169 @@ return {
     new_bookmark("Cover")
     T.list_eq(f:names(1), {"Bookmark::Cover", "Layer 1"})
     T.eq(f.pages[1].current, 0)
+  end},
+
+  {"replace keeps all bookmarks when none of the PDF pages is in the document", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 4, layers = {{name = "Bookmark::Only copy"}, {name = "Ink"}}},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: Removed\nBookmarkLevel: 1\nBookmarkPageNumber: 2\n"
+    end
+    local calls = T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Only copy", "Ink"})
+    T.eq(#calls, 0)
+    T.truthy(f.messages[1].msg:find("skipped", 1, true))
+  end},
+
+  {"failed layer selection does not insert into a different layer stack", function(T)
+    local f = Fake.new({pages = {{layers = {{name = "One"}, {name = "Two"}}, current = 2}}})
+    T.load_plugin(f)
+    app.setCurrentLayer = function() error("Layer unavailable") end
+    T.eq(require("bm_doc").add_bookmark(1, "Title", 1), false)
+    T.list_eq(f:names(1), {"One", "Two"})
+    T.eq(f.pages[1].current, 2)
+  end},
+
+  {"a move that cannot create its destination keeps the original", function(T)
+    local f = doc()
+    local platform = T.load_plugin(f)
+    local select = app.setCurrentLayer
+    app.setCurrentLayer = function(layer)
+      if f.currentPage == 3 then error("Layer unavailable") end
+      select(layer)
+    end
+    local calls = T.script_dialogs(platform, {"1", "Move to Page…", "3"})
+    view_bookmarks()
+    T.list_eq(f:names(2), {"Layer 1", "Bookmark::Two"})
+    T.list_eq(f:names(3), {"Layer 1"})
+    T.eq(f.currentPage, 1)
+    T.eq(calls[4][2], "--error")
+  end},
+
+  {"a partial PDF import does not discard the old bookmarks", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 1, layers = {{name = "Bookmark::Old"}, {name = "Ink"}}},
+      {pdfPage = 2},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: One\nBookmarkPageNumber: 1\n" ..
+        "BookmarkBegin\nBookmarkTitle: Two\nBookmarkPageNumber: 2\n"
+    end
+    local select = app.setCurrentLayer
+    app.setCurrentLayer = function(layer)
+      if f.currentPage == 2 then error("Layer unavailable") end
+      select(layer)
+    end
+    T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Old", "Bookmark::One", "Ink"})
+    T.eq(f.messages[1].error, true)
+    T.truthy(f.messages[1].msg:find("kept", 1, true))
+  end},
+
+  {"replacing mixed legacy layers deletes only original bookmark layers", function(T)
+    local f = Fake.new({pdfBackgroundFilename = "fixture.pdf", pages = {
+      {pdfPage = 1, layers = {
+        {name = "Bookmark::Old"}, {name = "Ink"}, {name = "Bookmark::Legacy", annotated = true},
+      }},
+    }})
+    local platform = T.load_plugin(f)
+    platform.find_tool = function(n) return n end
+    require("bm_pdf").read_dump = function()
+      return "BookmarkBegin\nBookmarkTitle: Imported\nBookmarkPageNumber: 1\n"
+    end
+    T.script_dialogs(platform, {"Replace all existing bookmarks"})
+    import_pdf_outline()
+    T.list_eq(f:names(1), {"Bookmark::Imported", "Ink", "Recovered: Legacy"})
+    T.eq(f.pages[1].layers[3].visible, true)
+  end},
+
+  {"a thrown export error removes partial temporary files and reports the failure", function(T)
+    local f = doc()
+    local platform = T.load_plugin(f)
+    f.saveAsResult = "unused.pdf"
+    platform.find_tool = function(n) return n end
+    local temp
+    f.on_export = function(opts)
+      temp = opts.outputFile
+      assert(platform.write_file(temp, "partial"))
+      error("export interrupted")
+    end
+    local ok = pcall(export_with_bookmarks)
+    local leftover = platform.file_size(temp)
+    if leftover then platform.remove_temp(temp) end
+    T.eq(leftover, nil)
+    T.truthy(ok)
+    T.eq(f.messages[1].error, true)
+  end},
+
+  {"the PDF save dialog cannot overwrite the open Xournal++ document", function(T)
+    local f = doc()
+    local p = T.load_plugin(f)
+    local original = p.temp_path(".xopp")
+    assert(p.write_file(original, "original notebook"))
+    f.xoppFilename, f.saveAsResult = original, original
+    p.find_tool = function(n) return n end
+    f.on_export = function(opts) assert(p.write_file(opts.outputFile, "export")) end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function() return "" end
+    pdf.write_outline = function(_, to) return p.write_file(to, "new PDF") end
+    export_with_bookmarks()
+    local content = p.read_file(original)
+    p.remove_temp(original)
+    T.eq(content, "original notebook")
+    T.eq(f.messages[1].error, true)
+    T.eq(#f.exported, 0)
+  end},
+
+  {"export does not silently replace the background outline without zenity", function(T)
+    local f = doc()
+    local p = T.load_plugin(f)
+    p.find_tool = function(n) if n == "pdftk" then return n end end
+    f.saveAsResult = p.temp_path(".pdf")
+    f.on_export = function(opts) assert(p.write_file(opts.outputFile, "export")) end
+    local pdf = require("bm_pdf")
+    pdf.read_dump = function() return "BookmarkBegin\nBookmarkTitle: Title\nBookmarkPageNumber: 1\n" end
+    pdf.write_outline = function(_, to) return p.write_file(to, "replaced") end
+    export_with_bookmarks()
+    local content = p.read_file(f.saveAsResult)
+    p.remove_temp(f.saveAsResult)
+    T.eq(content, nil)
+    T.eq(f.messages[1].error, true)
+    T.truthy(f.messages[1].msg:find("zenity", 1, true))
+  end},
+
+  {"titles that resemble Zenity switches remain list data", function(T)
+    local f = Fake.new({pages = {{layers = {{name = "Bookmark::--version"}}}}})
+    local p = T.load_plugin(f)
+    local calls = T.script_dialogs(p, {false})
+    view_bookmarks()
+    local line = table.concat(calls[1], " ")
+    T.truthy(line:find("--print-column=1 -- 1 Page 1 --version", 1, true), line)
+  end},
+
+  {"single-column selection can rename the second of two identical bookmarks", function(T)
+    local f = Fake.new({pages = {{layers = {
+      {name = "Bookmark::Duplicate"}, {name = "Bookmark::Duplicate"}, {name = "Layer"},
+    }}}})
+    local p = T.load_plugin(f)
+    p.zenity_flavor = function() return "ncruces" end
+    local call = 0
+    p.run_zenity = function(argv)
+      call = call + 1
+      if call == 1 then return argv[#argv] end
+      if call == 2 then return "Rename…" end
+      if call == 3 then return "Second" end
+    end
+    view_bookmarks()
+    T.list_eq(f:names(1), {"Bookmark::Duplicate", "Bookmark::Second", "Layer"})
   end},
 }

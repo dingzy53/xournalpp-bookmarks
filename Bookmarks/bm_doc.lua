@@ -40,8 +40,9 @@ end
 
 -- Add one or more bookmarks ({page, title, level}) in a single document scan,
 -- preserving each visited page's active layer and the user's current page.
+-- The second result gives the layer offsets needed to replace older bookmarks.
 function M.add_bookmarks(entries)
-  if #entries == 0 then return 0 end
+  if #entries == 0 then return 0, {} end
   local s = app.getDocumentStructure()
   local by_page = {}
   for _, e in ipairs(entries) do
@@ -57,7 +58,7 @@ function M.add_bookmarks(entries)
 
   local orig_page = s.currentPage
   local cur_page = orig_page
-  local added = 0
+  local added, offsets = 0, {}
   for _, page in ipairs(sorted_pages(by_page, false)) do
     local info = s.pages[page]
     local orig_layer = info.currentLayer
@@ -72,28 +73,21 @@ function M.add_bookmarks(entries)
     while last_bm < #info.layers and is_bookmark_layer(info, last_bm + 1) do
       last_bm = last_bm + 1
     end
-    if last_bm == 0 and #info.layers >= 1 then
-      set_layer_clamped(1, #info.layers)
+    local below = last_bm == 0 and #info.layers >= 1
+    if set_layer_clamped(below and 1 or last_bm, #info.layers) then
       for idx, e in ipairs(list) do
-        if idx == 1 then M.new_layer_below_current() else M.new_layer_above_current() end
+        if below and idx == 1 then M.new_layer_below_current() else M.new_layer_above_current() end
         app.setCurrentLayerName(model.layer_name(e.title, e.level))
         app.setLayerVisibility(false)
         added = added + 1
       end
-    else
-      set_layer_clamped(last_bm, #info.layers)
-      for _, e in ipairs(list) do
-        M.new_layer_above_current()
-        app.setCurrentLayerName(model.layer_name(e.title, e.level))
-        app.setLayerVisibility(false)
-        added = added + 1
-      end
+      local restored = orig_layer > last_bm and (orig_layer + #list) or orig_layer
+      set_layer_clamped(restored, #info.layers + #list)
+      offsets[page] = {after = last_bm, count = #list}
     end
-    local restored = orig_layer > last_bm and (orig_layer + #list) or orig_layer
-    set_layer_clamped(restored, #info.layers + #list)
   end
   if cur_page ~= orig_page then app.setCurrentPage(orig_page) end
-  return added
+  return added, offsets
 end
 
 -- Add a hidden bookmark layer below user layers on `page`.

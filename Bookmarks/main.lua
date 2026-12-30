@@ -188,8 +188,15 @@ local function move_bookmark_dialog(b, numPages)
     return
   end
   if newPage == b.page then return end
-  local _, preserved = doc.delete_bookmark(b.page, b.layer)
-  doc.add_bookmark(newPage, b.title, b.eff)
+  if not doc.add_bookmark(newPage, b.title, b.eff) then
+    ui.error("Move Bookmark", "Could not add the bookmark on that page. The original was kept.")
+    return
+  end
+  local removed, preserved = doc.delete_bookmark(b.page, b.layer)
+  if not removed then
+    ui.error("Move Bookmark", "The bookmark was copied, but the original could not be removed.")
+    return
+  end
   app.setCurrentPage(newPage)
   app.scrollToPage(newPage)
   warn_preserved(preserved)
@@ -292,20 +299,29 @@ end
 export_to = function(path)
   if not path or path == "" then return end -- Cancelled
   local structure = app.getDocumentStructure()
+  local notebook = structure.xoppFilename or ""
+  if path == notebook or (platform.IS_WINDOWS and path:lower():gsub("/", "\\") == notebook:lower():gsub("/", "\\")) then
+    show_msg("Choose a PDF filename different from the open Xournal++ document.", true)
+    return
+  end
 
   -- Export the base PDF from Xournal++ into a temporary file
   local tempPdf = platform.temp_path(".pdf")
-  app.export({outputFile = tempPdf})
-  local size = platform.file_size(tempPdf)
+  if not tempPdf then
+    show_msg("Could not create a temporary folder for PDF export.", true)
+    return
+  end
+  local exported = pcall(app.export, {outputFile = tempPdf})
+  local size = exported and platform.file_size(tempPdf)
   if not size or size == 0 then
-    os.remove(tempPdf)
+    platform.remove_temp(tempPdf)
     show_msg("Xournal++ could not export the document to PDF.", true)
     return
   end
 
   local dump, err = pdf.read_dump(tempPdf)
   if not dump then
-    os.remove(tempPdf)
+    platform.remove_temp(tempPdf)
     show_msg(err, true)
     return
   end
@@ -314,13 +330,17 @@ export_to = function(path)
   local bookmarks = model.collect(structure)
   local keep_existing = false
   local existing = pdf.count_outline(dump)
-  if existing > 0 and #bookmarks > 0 and platform.find_tool("zenity") then
+  if existing > 0 and #bookmarks > 0 then
+    if not need("zenity") then
+      platform.remove_temp(tempPdf)
+      return
+    end
     local choices = {"Replace it with the plugin bookmarks", "Keep it and append the plugin bookmarks"}
     local idx = ui.choose("Export to PDF with Bookmarks",
       "The exported PDF already has an outline with " .. existing .. " entries (from the background PDF).",
       "Existing outline", choices)
     if not idx then
-      os.remove(tempPdf)
+      platform.remove_temp(tempPdf)
       return
     end
     keep_existing = (idx == 2)
@@ -332,13 +352,18 @@ export_to = function(path)
   -- GLib copes with non-ASCII paths on Windows and with paths that only
   -- exist inside the Flatpak sandbox, which pdftk might not.
   local tempOut = platform.temp_path(".pdf")
+  if not tempOut then
+    platform.remove_temp(tempPdf)
+    show_msg("Could not create a temporary folder for PDF export.", true)
+    return
+  end
   local ok
   ok, err = pdf.write_outline(tempPdf, tempOut, dump, bookmarks, {keep_existing = keep_existing})
-  os.remove(tempPdf)
+  platform.remove_temp(tempPdf)
   if ok then
     ok, err = platform.move_file(tempOut, path)
   end
-  os.remove(tempOut)
+  platform.remove_temp(tempOut)
 
   if not ok then
     show_msg(err, true)
@@ -361,13 +386,16 @@ function import_pdf_outline()
   local source, temp_copy = background, nil
   if platform.needs_temp_copy(background, "pdftk") then
     local candidate = platform.temp_path(".pdf")
-    if platform.copy_file(background, candidate) then
-      temp_copy = candidate
-      source = candidate
+    if not candidate or not platform.copy_file(background, candidate) then
+      platform.remove_temp(candidate)
+      show_msg("Could not copy the background PDF into a temporary folder.", true)
+      return
     end
+    temp_copy = candidate
+    source = candidate
   end
   local dump, err = pdf.read_dump(source)
-  if temp_copy then os.remove(temp_copy) end
+  if temp_copy then platform.remove_temp(temp_copy) end
   if not dump then
     show_msg(err, true)
     return
@@ -386,20 +414,6 @@ function import_pdf_outline()
     if n and n > 0 and not page_of[n] then page_of[n] = i end
   end
 
-  local existing = model.collect(structure)
-  local preserved = 0
-  if #existing > 0 then
-    if not need("zenity") then return end
-    local choices = {"Replace all existing bookmarks", "Keep existing bookmarks and add the imported ones"}
-    local c = ui.choose("Import Bookmarks from PDF Outline",
-      "This document already has bookmarks.", "Existing bookmarks", choices)
-    if not c then return end
-    if c == 1 then
-      local _, p = doc.delete_bookmarks(existing)
-      preserved = p or 0
-    end
-  end
-
   local to_add, skipped = {}, 0
   for _, e in ipairs(entries) do
     local page = page_of[e.page]
@@ -409,7 +423,34 @@ function import_pdf_outline()
       skipped = skipped + 1
     end
   end
-  local imported = doc.add_bookmarks(to_add)
+
+  local existing = model.collect(structure)
+  local replace = false
+  if #existing > 0 and #to_add > 0 then
+    if not need("zenity") then return end
+    local choices = {"Replace all existing bookmarks", "Keep existing bookmarks and add the imported ones"}
+    local c = ui.choose("Import Bookmarks from PDF Outline",
+      "This document already has bookmarks.", "Existing bookmarks", choices)
+    if not c then return end
+    replace = c == 1
+  end
+
+  local imported, offsets = doc.add_bookmarks(to_add)
+  if imported < #to_add then
+    show_msg(string.format("Only %d of %d bookmarks could be added. Existing bookmarks were kept.",
+      imported, #to_add), true)
+    return
+  end
+  local preserved = 0
+  if replace then
+    -- Inserting the new layers may have shifted older bookmarks above user layers.
+    for _, b in ipairs(existing) do
+      local shift = offsets[b.page]
+      if shift and b.layer > shift.after then b.layer = b.layer + shift.count end
+    end
+    local _, p = doc.delete_bookmarks(existing)
+    preserved = p
+  end
 
   local msg = string.format("Imported %d bookmark%s from the PDF outline.", imported, imported == 1 and "" or "s")
   if skipped > 0 then

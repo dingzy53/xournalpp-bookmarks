@@ -40,13 +40,19 @@ The plugin looks for these tools on your `PATH` and in the usual install locatio
 
 ### Linux, Flatpak (Xournal++ from Flathub)
 
-The Flatpak runtime already contains zenity, so dialogs work out of the box. The PDF export needs pdftk, which has to be installed **on your system** (see the table above). Xournal++ also needs permission to start it outside the sandbox:
+The Flatpak runtime provides Zenity for the dialogs. Both PDF outline import and export need pdftk installed **on your system** (see the table above). To call the host's pdftk, Xournal++ needs permission to start programs outside the sandbox.
+
+**Grant this only if you trust Xournal++ and all enabled plugins.** It lets them run any program on your system. Skip it if you only need the bookmark manager.
 
 ```bash
 flatpak override --user --talk-name=org.freedesktop.Flatpak com.github.xournalpp.xournalpp
 ```
 
-Restart Xournal++ afterwards. Be aware that this permission lets Xournal++ (and its plugins) run any program on your system, so it effectively disables the sandbox. Skip it if you don't need the export. To undo it later, run `flatpak override --user --reset com.github.xournalpp.xournalpp`.
+Restart Xournal++ afterwards. To block this access later while retaining unrelated [Flatpak overrides](https://docs.flatpak.org/en/latest/flatpak-command-reference.html), run the following command and restart Xournal++ again.
+
+```bash
+flatpak override --user --no-talk-name=org.freedesktop.Flatpak com.github.xournalpp.xournalpp
+```
 
 ### macOS
 
@@ -54,7 +60,7 @@ Restart Xournal++ afterwards. Be aware that this permission lets Xournal++ (and 
 brew install zenity pdftk-java
 ```
 
-`brew install zenity` installs native macOS dialogs via [ncruces/zenity](https://github.com/ncruces/zenity).
+The [Homebrew core formula](https://formulae.brew.sh/formula/zenity) provides GNOME Zenity with GTK dialogs. For native macOS dialogs, use `brew install ncruces/tap/zenity` from [ncruces/zenity](https://github.com/ncruces/zenity) in place of the core Zenity formula.
 
 **Without Xcode (macOS 14 Sonoma, older macOS, or Intel Macs):** Homebrew's `openjdk` formula only has bottles for Apple Silicon on macOS 15+. On older versions or Intel Macs, `brew install pdftk-java` tries to build OpenJDK from source, which needs full Xcode (Command Line Tools alone are not enough). Instead, install zenity and [Eclipse Temurin](https://adoptium.net/), then wrap `pdftk-all.jar` from [pdftk-java releases](https://gitlab.com/pdftk-java/pdftk/-/releases) in `~/.local/bin/pdftk`:
 
@@ -135,7 +141,7 @@ Older versions of this plugin (and the original upstream plugin) still see neste
 ## Privacy and security
 
 - **Running programs:** `zenity` for dialogs and `pdftk` for PDF import and export (on Windows, started through `cmd.exe`). Bookmark names are quoted before they reach these programs.
-- **Temporary files:** written to the system temp folder (under Flatpak, the app's cache folder, so that the host's pdftk can reach them) and deleted afterwards.
+- **Temporary files** use separate folders under the system temp directory. Under Flatpak, the plugin uses the app's cache so that the host's pdftk can reach them. The plugin removes the files and folders afterwards.
 - **Your files:** bookmarks are stored in the `.xopp` file. An exported PDF is written only where you choose.
 - **Network:** none.
 

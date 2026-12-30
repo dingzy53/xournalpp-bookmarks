@@ -60,18 +60,14 @@ local files = arg[1] and {arg[1]} or {"tests/test_model.lua", "tests/test_main.l
   "tests/test_export.lua"}
 
 for _, f in ipairs(files) do
-  local fh = io.open(f, "r")
-  if fh then
-    fh:close()
-    local suite = dofile(f)
-    for _, case in ipairs(suite) do
-      local ok, err = pcall(case[2], T)
-      if ok then
-        T.passed = T.passed + 1
-      else
-        T.failed = T.failed + 1
-        print("FAIL " .. f .. " :: " .. case[1] .. "\n  " .. tostring(err))
-      end
+  local suite = dofile(f)
+  for _, case in ipairs(suite) do
+    local ok, err = pcall(case[2], T)
+    if ok then
+      T.passed = T.passed + 1
+    else
+      T.failed = T.failed + 1
+      print("FAIL " .. f .. " :: " .. case[1] .. "\n  " .. tostring(err))
     end
   end
 end

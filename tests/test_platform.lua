@@ -285,4 +285,117 @@ return {
     T.list_eq(calls[4], {"zenity", "--entry", "--title=T"})
     package.loaded.bm_platform = nil
   end},
+
+  {"copy_file checks read and write errors instead of reporting a truncated copy", function(T)
+    local platform = require("bm_platform")
+    local open = io.open
+    for _, failure in ipairs({"read", "write"}) do
+      local first = true
+      io.open = function(_, mode)
+        if mode == "rb" then
+          return {read = function()
+            if first then first = false return "partial" end
+            if failure == "read" then return nil, "read failed", 5 end
+          end, close = function() return true end}
+        end
+        return {write = function()
+          if failure == "write" then return nil, "full", 28 end
+          return true
+        end, close = function() return true end}
+      end
+      local ok, copied = pcall(platform.copy_file, "source", "dest")
+      io.open = open
+      T.truthy(ok)
+      T.eq(copied, false, failure .. " error")
+    end
+  end},
+
+  {"overlapping plugin instances reserve distinct private temporary paths", function(T)
+    local now = os.time
+    os.time = function() return 1700000000 end
+    local first = dofile("Bookmarks/bm_platform.lua")
+    local a = first.temp_path(".pdf")
+    local second = dofile("Bookmarks/bm_platform.lua")
+    local b = second.temp_path(".pdf")
+    os.time = now
+    T.truthy(a and b and a ~= b, "both plugins would write the same file")
+    T.truthy(first.write_file(a, "one"))
+    T.truthy(second.write_file(b, "two"))
+    T.eq(first.read_file(a), "one")
+    if not first.IS_WINDOWS then
+      local dir = a:match("^(.*)/[^/]+$")
+      local mode = first.exec("LC_ALL=C ls -ld " .. first.quote(dir))
+      T.eq(mode:sub(1, 10), "drwx------")
+    end
+    first.remove_temp(a)
+    second.remove_temp(b)
+    T.eq(first.file_size(a), nil)
+    T.eq(second.file_size(b), nil)
+  end},
+
+  {"cross-device export does not truncate an existing PDF on copy failure", function(T)
+    local platform = require("bm_platform")
+    local src = assert(platform.temp_path(".pdf"))
+    local dest = assert(platform.temp_path(".pdf"))
+    assert(platform.write_file(src, "new"))
+    assert(platform.write_file(dest, "original"))
+    local rename, copy, saved_app = os.rename, platform.copy_file, _G.app
+    _G.app = nil
+    os.rename = function(from, to)
+      if from == src then return nil, "cross-device link" end
+      return rename(from, to)
+    end
+    platform.copy_file = function(_, to)
+      platform.write_file(to, "partial")
+      return false
+    end
+    local moved = platform.move_file(src, dest)
+    local unchanged = platform.read_file(dest)
+    local source = platform.read_file(src)
+    platform.copy_file = copy
+    local retried = platform.move_file(src, dest)
+    os.rename, _G.app = rename, saved_app
+    local final = platform.read_file(dest)
+    platform.remove_temp(src)
+    platform.remove_temp(dest)
+    T.eq(moved, false)
+    T.eq(unchanged, "original")
+    T.eq(source, "new")
+    T.eq(retried, true)
+    T.eq(final, "new")
+  end},
+
+  {"large lists fit the POSIX shell's single argument limit", function(T)
+    local platform = require("bm_platform")
+    if platform.IS_WINDOWS then return end
+    package.loaded.bm_ui = nil
+    local items = {}
+    for i = 1, 1500 do items[i] = "Page " .. i .. " " .. string.rep("a", 90) end
+    local pages = require("bm_ui").paginate({"true"}, items)
+    local count = 0
+    for _, page in ipairs(pages) do
+      local argv = {"true"}
+      for _, i in ipairs(page) do argv[#argv + 1] = items[i] end
+      T.truthy(platform.execute(argv), "shell could not start the list command")
+      count = count + #page
+    end
+    T.eq(count, #items)
+    T.truthy(#pages > 1)
+  end},
+
+  {"pdftk still receives UTF-8 filenames when Lua starts with the C locale", function(T)
+    local platform = dofile("Bookmarks/bm_platform.lua")
+    if platform.IS_WINDOWS then return end
+    platform.locate = function() return {path = "/usr/bin/pdftk", host = false} end
+    platform.is_mac = function() return false end
+    platform.exec = function(cmd) return cmd, true end
+    local getenv = os.getenv
+    os.getenv = function(key)
+      if key == "LC_ALL" then return "C" end
+      return getenv(key)
+    end
+    local cmd = platform.run({"pdftk", "日本語.pdf", "dump_data_utf8"})
+    os.getenv = getenv
+    T.truthy(cmd:find("LC_ALL=C.UTF-8 ", 1, true) == 1, cmd)
+  end},
 }

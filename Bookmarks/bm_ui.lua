@@ -64,6 +64,9 @@ function M.choose_rows(title, text, columns, rows, opts)
     for _, c in ipairs(columns) do table.insert(base, "--column=" .. c) end
     table.insert(base, "--hide-column=1")
     table.insert(base, "--print-column=1")
+    -- GNOME parses options even after positional values. A title such as
+    -- "--version" must remain a cell in the bookmark list.
+    table.insert(base, "--")
   else
     table.insert(base, "--column=" .. table.concat(columns, " — "))
   end
@@ -81,6 +84,20 @@ function M.choose_rows(title, text, columns, rows, opts)
 
   local items = {}
   for i, r in ipairs(rows) do items[i] = cells(tostring(i), r) end
+  if not multi and #columns > 1 then
+    -- The single-column port returns the displayed label. Disambiguate
+    -- bookmarks that look identical after Windows quote replacement.
+    local counts = {}
+    for _, item in ipairs(items) do
+      local label = platform.sanitize_arg(item[1])
+      counts[label] = (counts[label] or 0) + 1
+    end
+    for i, item in ipairs(items) do
+      if counts[platform.sanitize_arg(item[1])] > 1 then
+        item[1] = "[" .. i .. "] " .. item[1]
+      end
+    end
+  end
 
   local pages = M.paginate(base, items)
   local page = 1
